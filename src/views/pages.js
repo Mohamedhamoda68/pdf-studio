@@ -5,6 +5,7 @@ import { replaceTabBytes, openPdfBytes } from '../pdf/session.js';
 import { toast, toastOk, toastErr, toastWarn } from '../ui/toast.js';
 import { promptText, confirmDialog, openModal } from '../ui/dialog.js';
 import { refreshStatus, openFiles } from '../main.js';
+import { renderPageBitmap } from '../pdf/raster.js';
 
 const svg = (p, w = 17) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}">${p}</svg>`;
 
@@ -143,7 +144,7 @@ export async function mount(root) {
         const vp = p.getViewport({ scale: 1, rotation: tab.rotation });
         const v2 = p.getViewport({ scale: 150 / vp.width, rotation: tab.rotation });
         canvas.width = Math.floor(v2.width); canvas.height = Math.floor(v2.height);
-        await p.render({ canvasContext: canvas.getContext('2d'), viewport: v2 }).promise;
+        await renderPageBitmap(p, v2, canvas).promise;
       } catch (e) { canvas.replaceWith(h('div', { class: 'small muted', text: 'تعذر العرض' })); }
     }
     paint();

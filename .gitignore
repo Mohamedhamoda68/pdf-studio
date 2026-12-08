@@ -2,3 +2,7 @@ node_modules/
 test/shots/
 probe*.mjs
 .DS_Store
+test/*probe*.mjs
+test/bisect.mjs
+test/diff-probe.mjs
+test/render-probe.mjs

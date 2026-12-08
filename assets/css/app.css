@@ -279,3 +279,6 @@ html[data-theme="dark"] .pdf-page .hl{background:rgba(255,214,0,.32)}
   .icon-btn{width:32px;height:32px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* hidden must win over component display rules */
+[hidden]{display:none !important}

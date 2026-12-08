@@ -1,6 +1,7 @@
 import { h, $, pickFiles, debounce } from '../core/util.js';
 import { getTab, on } from '../core/store.js';
 import { PdfViewer } from '../pdf/viewer.js';
+import { renderPageBitmap } from '../pdf/raster.js';
 import { openFiles, refreshStatus } from '../main.js';
 import * as db from '../core/db.js';
 
@@ -89,6 +90,7 @@ export async function mount(root) {
     onZoomChange: (s) => { zoomLabel.textContent = Math.round(s * 100) + '%'; },
   });
   await viewer.init();
+  try { window.PDFStudio.viewer = viewer; } catch {}
   if (tab.nightMode) viewer.setNight(true);
 
   pageInput.addEventListener('change', () => { const n = Number(pageInput.value); if (n >= 1 && n <= tab.numPages) viewer.goToPage(n); });
@@ -119,7 +121,7 @@ export async function mount(root) {
         const vp = page.getViewport({ scale: 1 });
         const v2 = page.getViewport({ scale: 130 / vp.width });
         canvas.width = Math.floor(v2.width); canvas.height = Math.floor(v2.height);
-        await page.render({ canvasContext: canvas.getContext('2d'), viewport: v2 }).promise;
+        await renderPageBitmap(page, v2, canvas).promise;
       } catch {}
     }
   }

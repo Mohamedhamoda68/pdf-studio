@@ -1,4 +1,5 @@
 import { pdfjsLib } from './pdfjs.js';
+import { renderPageBitmap } from './raster.js';
 import { h, clamp, debounce } from '../core/util.js';
 import { textOfPage } from './session.js';
 import { groupLines, lineText, normForSearch } from './textutil.js';
@@ -30,6 +31,7 @@ export class PdfViewer {
     this.observer = new IntersectionObserver((entries) => this.onIntersect(entries), {
       root: this.scroll, rootMargin: '1200px 0px', threshold: 0,
     });
+    try { await document.fonts.ready; } catch {}
     this.entries.forEach(e => this.observer.observe(e.el));
     this.scroll.addEventListener('scroll', debounce(() => this.updateCurrentPage(), 90));
     this.resizeHandler = debounce(() => { if (this.zoomMode !== 'custom') this.applyZoom(this.zoomMode); }, 160);
@@ -64,7 +66,7 @@ export class PdfViewer {
       ]);
       el.style.width = '600px';
       el.style.height = '800px';
-      const entry = { num: n, el, rendered: false, rendering: false, canvas: el.querySelector('canvas'), textLayer: el.querySelector('.textLayer'), hlLayer: el.querySelector('.hlLayer') };
+      const entry = { num: n, el, rendered: false, rendering: false, token: 0, want: false, canvas: el.querySelector('canvas'), textLayer: el.querySelector('.textLayer'), hlLayer: el.querySelector('.hlLayer') };
       this.entries.push(entry);
       frag.append(el);
     }
@@ -89,16 +91,10 @@ export class PdfViewer {
   async relayout() {
     for (const entry of this.entries) {
       const dims = await this.pageDims(entry.num);
-      const w = Math.round(dims.width * this.scale);
-      const hh = Math.round(dims.height * this.scale);
-      entry.el.style.width = w + 'px';
-      entry.el.style.height = hh + 'px';
-      if (entry.rendered) {
-        entry.rendered = false;
-        entry.canvas.width = 0; entry.canvas.height = 0;
-        entry.textLayer.innerHTML = '';
-        entry.el.classList.add('page-skeleton');
-      }
+      entry.el.style.width = Math.round(dims.width * this.scale) + 'px';
+      entry.el.style.height = Math.round(dims.height * this.scale) + 'px';
+      entry.token = (entry.token || 0) + 1;
+      entry.want = true;
     }
     this.renderVisible();
   }
@@ -113,10 +109,14 @@ export class PdfViewer {
   }
 
   async renderPage(entry) {
-    if (entry.rendering || entry.rendered || this.destroyed) return;
+    if (this.destroyed) return;
+    if (entry.rendering) { entry.want = true; return; }
     entry.rendering = true;
+    entry.want = false;
+    const token = entry.token || 0;
     try {
       const page = await this.tab.pdfjsDoc.getPage(entry.num);
+      if (token !== (entry.token || 0)) { entry.rendering = false; return this.renderPage(entry); }
       const viewport = page.getViewport({ scale: this.scale, rotation: this.tab.rotation });
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const canvas = entry.canvas;
@@ -126,21 +126,25 @@ export class PdfViewer {
       canvas.style.height = Math.round(viewport.height) + 'px';
       entry.el.style.width = Math.round(viewport.width) + 'px';
       entry.el.style.height = Math.round(viewport.height) + 'px';
-      const ctx = canvas.getContext('2d', { alpha: false });
-      const task = page.render({ canvasContext: ctx, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
+      const task = renderPageBitmap(page, viewport, canvas);
+      entry.task = task;
       await task.promise;
+      entry.task = null;
+      if (token !== (entry.token || 0)) { entry.rendering = false; return this.renderPage(entry); }
       entry.el.classList.remove('page-skeleton');
       entry.rendered = true;
       await this.buildTextLayer(entry, viewport);
       if (this._searchQuery) this.highlightPage(entry.num, this._searchQuery);
     } catch (err) {
-      if (err?.name !== 'RenderingCancelledException') console.warn('render failed', entry.num, err);
-      entry.el.classList.remove('page-skeleton');
-      entry.el.innerHTML = '';
-      entry.el.append(h('div', { class: 'empty' }, [h('h3', { text: 'تعذر عرض الصفحة ' + entry.num }), h('p', { class: 'small', text: String(err?.message || err) })]));
+      if (err?.name !== 'RenderingCancelledException') {
+        console.warn('render failed', entry.num, err);
+        entry.el.classList.remove('page-skeleton');
+      }
     } finally {
       entry.rendering = false;
+      entry.task = null;
     }
+    if (entry.want && !this.destroyed) { this.renderPage(entry); }
   }
 
   async buildTextLayer(entry, viewport) {
