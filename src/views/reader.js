@@ -2,6 +2,7 @@ import { h, $, pickFiles, debounce } from '../core/util.js';
 import { getTab, on } from '../core/store.js';
 import { PdfViewer } from '../pdf/viewer.js';
 import { renderPageBitmap } from '../pdf/raster.js';
+import { emptyState, ICONS } from '../ui/states.js';
 import { openFiles, refreshStatus } from '../main.js';
 import * as db from '../core/db.js';
 
@@ -21,15 +22,15 @@ const IC = {
 export async function mount(root) {
   const tab = getTab();
   if (!tab || !tab.bytes) {
-    root.append(h('div', { class: 'page' }, [h('div', { class: 'empty' }, [
-      h('span', { html: svg(IC.open, 40) }),
-      h('h3', { text: 'لا يوجد مستند مفتوح' }),
-      h('p', { class: 'small', text: 'افتح ملف PDF من جهازك أو من المكتبة المحلية.' }),
-      h('div', { class: 'row' }, [
+    root.append(h('div', { class: 'page' }, [emptyState({
+      iconPath: ICONS.file,
+      title: 'لا يوجد مستند مفتوح',
+      body: 'افتح ملف PDF من جهازك أو من المكتبة المحلية. كل شيء يعمل داخل المتصفح، ولا يُرفع أي ملف إلى خادم.',
+      actions: [
         h('button', { class: 'btn btn-primary', onclick: async () => { const f = await pickFiles({ accept: '.pdf,application/pdf' }); if (f.length) openFiles(f); } }, ['فتح PDF']),
         h('button', { class: 'btn', onclick: () => (location.hash = '#/files') }, ['من المكتبة']),
-      ]),
-    ])]));
+      ],
+    })]));
     return () => {};
   }
 

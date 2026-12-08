@@ -62,6 +62,7 @@ export class PdfViewer {
         h('canvas'),
         h('div', { class: 'textLayer' }),
         h('div', { class: 'hlLayer' }),
+        h('div', { class: 'page-spinner' }),
         h('div', { class: 'page-num', text: String(n) }),
       ]);
       el.style.width = '600px';

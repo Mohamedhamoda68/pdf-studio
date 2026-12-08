@@ -6,6 +6,7 @@ import { toast, toastOk, toastErr } from '../ui/toast.js';
 import { openModal, promptText } from '../ui/dialog.js';
 import { mergePdfs, splitEvery } from '../pdf/ops.js';
 import { openPdfBytes } from '../pdf/session.js';
+import { emptyState, ICONS } from '../ui/states.js';
 
 const iconSvg = (p) => `<svg viewBox="0 0 24 24" width="20" height="20">${p}</svg>`;
 const I = {
@@ -89,7 +90,12 @@ export async function mount(root) {
   const recentWrap = h('div', { class: 'grid grid-2' });
   const recents = files.slice(0, 6);
   if (!recents.length) {
-    recentWrap.append(h('div', { class: 'empty card' }, [h('h3', { text: 'لا توجد ملفات بعد' }), h('p', { class: 'small', text: 'افتح ملف PDF وسيظهر هنا تلقائيًا.' })]));
+    recentWrap.append(h('div', { class: 'card' }, [emptyState({
+      iconPath: ICONS.file,
+      title: 'لا توجد ملفات بعد',
+      body: 'افتح ملف PDF من جهازك وسيظهر هنا تلقائيًا، ويمكنك الرجوع إليه في أي وقت.',
+      actions: [h('button', { class: 'btn btn-primary btn-sm', onclick: async () => { const f = await pickFiles({ accept: '.pdf,application/pdf' }); if (f.length) openFiles(f); } }, ['فتح PDF'])],
+    })]));
   }
   for (const f of recents) {
     recentWrap.append(h('button', {
@@ -105,7 +111,12 @@ export async function mount(root) {
   }
 
   const projectWrap = h('div', { class: 'grid grid-2' });
-  if (!projects.length) projectWrap.append(h('div', { class: 'card small muted', text: 'لا توجد مشروعات تصميم محفوظة بعد.' }));
+  if (!projects.length) projectWrap.append(h('div', { class: 'card' }, [emptyState({
+    iconPath: ICONS.pages,
+    title: 'لا توجد مشروعات محفوظة',
+    body: 'ابدأ مستندًا جديدًا من منشئ الصفحات، وسيُحفظ مشروعك هنا للمتابعة لاحقًا.',
+    actions: [h('button', { class: 'btn btn-sm', onclick: () => (location.hash = '#/creator') }, ['مستند جديد'])],
+  })]));
   for (const p of projects.slice(0, 4)) {
     projectWrap.append(h('button', {
       class: 'card clickable', style: { textAlign: 'start' },

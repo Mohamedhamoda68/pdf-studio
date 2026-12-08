@@ -6,16 +6,19 @@ import { toast, toastOk, toastErr, toastWarn } from '../ui/toast.js';
 import { promptText, confirmDialog, openModal } from '../ui/dialog.js';
 import { refreshStatus, openFiles } from '../main.js';
 import { renderPageBitmap } from '../pdf/raster.js';
+import { emptyState, ICONS } from '../ui/states.js';
 
 const svg = (p, w = 17) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}">${p}</svg>`;
 
 export async function mount(root) {
   const tab = getTab();
   if (!tab) {
-    root.append(h('div', { class: 'page' }, [h('div', { class: 'empty' }, [
-      h('h3', { text: 'افتح مستندًا لإدارة صفحاته' }),
-      h('button', { class: 'btn btn-primary', onclick: async () => { const f = await pickFiles({ accept: '.pdf,application/pdf' }); if (f.length) openFiles(f); } }, ['فتح PDF']),
-    ])]));
+    root.append(h('div', { class: 'page' }, [emptyState({
+      iconPath: ICONS.pages,
+      title: 'افتح مستندًا لإدارة صفحاته',
+      body: 'إدارة الصفحات تحتاج مستندًا مفتوحًا: حذف، تكرار، تدوير، استخراج، إدراج صفحة، علامة مائية، وترقيم.',
+      actions: [h('button', { class: 'btn btn-primary', onclick: async () => { const f = await pickFiles({ accept: '.pdf,application/pdf' }); if (f.length) openFiles(f); } }, ['فتح PDF'])],
+    })]));
     return () => {};
   }
 

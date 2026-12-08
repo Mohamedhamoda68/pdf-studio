@@ -257,6 +257,69 @@ html[data-theme="dark"] .pdf-page .hl{background:rgba(255,214,0,.32)}
 .file-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .file-sub{font-size:11px;color:var(--muted)}
 
+/* ============ unified control sizes ============ */
+.btn{height:34px;padding:0 14px}
+.btn-sm{height:28px;padding:0 10px;font-size:12px}
+.btn-lg{height:40px;padding:0 18px;font-size:14px}
+.lang-btn{height:34px}
+.seg button{height:26px;display:inline-flex;align-items:center;gap:6px}
+.input,.select{height:34px;padding:0 10px}
+.textarea{padding:8px 10px}
+.input-sm{height:28px;padding:0 8px;font-size:12px}
+.icon-btn{width:34px;height:34px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn:focus-visible,.icon-btn:focus-visible,.nav-item:focus-visible,.tile:focus-visible,.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ============ states: empty / loading / error ============ */
+.empty{display:flex;flex-direction:column;align-items:center;gap:4px;padding:52px 20px;color:var(--muted);text-align:center}
+.empty-ico{display:grid;place-items:center;width:62px;height:62px;border-radius:20px;background:var(--surface-2);
+  border:1px solid var(--border);color:var(--text-2);margin-bottom:10px}
+.empty h3{color:var(--text);font-size:17px;margin:2px 0 0}
+.empty p{margin:4px 0 0;max-width:44ch;font-size:12.5px;line-height:1.7}
+.empty-actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;justify-content:center}
+.state-card{display:flex;flex-direction:column;align-items:center;gap:4px;padding:36px 24px;text-align:center;
+  border-radius:var(--r-lg);border:1px dashed var(--border-strong);background:var(--surface-2)}
+.state-card .empty-ico{background:var(--surface);border-color:var(--border)}
+.state-card.error{border-color:color-mix(in srgb,var(--bad) 40%,var(--border));background:var(--bad-soft)}
+.state-card.error .empty-ico{color:var(--bad)}
+.state-card h3{font-size:15px;color:var(--text)}
+.state-card p{margin:2px 0 0;font-size:12.5px;color:var(--text-2);max-width:46ch;line-height:1.7}
+.skeleton{position:relative;overflow:hidden;background:var(--surface-3);border-radius:8px}
+.skeleton::after{content:'';position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--surface) 75%,transparent),transparent);animation:shimmer 1.5s infinite}
+@keyframes shimmer{to{transform:translateX(100%)}}
+.sk-line{height:10px;margin:9px 0}
+.sk-card{height:88px;border-radius:var(--r-lg)}
+.loading-inline{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
+.spinner{width:18px;height:18px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 28%,transparent);
+  border-top-color:var(--accent);animation:spin .7s linear infinite;flex:0 0 18px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.page-spinner{position:absolute;inset-block-start:50%;inset-inline-start:50%;margin:-11px 0 0 -11px;width:22px;height:22px;
+  border-radius:50%;border:2px solid var(--border-strong);border-top-color:var(--accent);animation:spin .8s linear infinite;z-index:2}
+.pdf-page:not(.page-skeleton) .page-spinner{display:none}
+
+/* ============ tool section pages ============ */
+.tool-hero{display:flex;align-items:flex-start;gap:16px;padding:20px;border-radius:var(--r-lg);background:var(--surface);
+  border:1px solid var(--border);box-shadow:var(--shadow-1)}
+.tool-hero .tool-ico{display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:var(--accent-soft);
+  color:var(--accent);flex:0 0 48px}
+.tool-hero .tool-body{min-width:0}
+.tool-hero h2{font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tool-hero p{margin:6px 0 0;color:var(--text-2);font-size:12.5px;line-height:1.75}
+.tool-facts{display:flex;flex-direction:column;gap:9px;margin:0;padding:0;list-style:none}
+.tool-facts li{display:flex;gap:9px;align-items:flex-start;font-size:12.5px;color:var(--text-2);line-height:1.6}
+.tool-facts li .tf-ico{flex:0 0 18px;color:var(--good);margin-top:1px}
+.tool-facts li.off{color:var(--muted)}
+.tool-facts li.off .tf-ico{color:var(--muted)}
+.tool-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.card-head h2,.card-head h3{font-size:14px}
+
+/* a lone empty-state card fills the grid row */
+.grid-2 > .card:only-child,.grid-3 > .card:only-child,.grid-4 > .card:only-child{grid-column:1/-1}
+.card > .empty{padding:34px 16px}
+.topbar-actions{gap:2px}
+
 /* ---------- responsive ---------- */
 @media (max-width:1024px){
   .inspector{position:fixed;inset-block:0;inset-inline-end:0;z-index:60;box-shadow:var(--shadow-3);transform:translateX(0)}
@@ -277,6 +340,10 @@ html[data-theme="dark"] .pdf-page .hl{background:rgba(255,214,0,.32)}
   .page{padding:16px 12px 30px}
   .topbar{padding:0 8px;gap:6px}
   .icon-btn{width:32px;height:32px}
+  /* secondary topbar actions live in the sidebar on small screens */
+  #btnUndo,#btnRedo,#btnPrint,#btnFind,#btnInspector,.topbar .divider{display:none}
+  .doc-title{max-width:none}
+  .topbar-actions .btn{height:32px;padding:0 10px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 

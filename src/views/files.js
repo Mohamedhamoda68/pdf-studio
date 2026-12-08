@@ -4,6 +4,7 @@ import { toastOk, toastErr } from '../ui/toast.js';
 import { confirmDialog } from '../ui/dialog.js';
 import { openLibraryFile } from '../pdf/session.js';
 import { openFiles, refreshStatus } from '../main.js';
+import { emptyState, ICONS } from '../ui/states.js';
 
 export async function mount(root) {
   let mode = 'all'; // all | favorites | trash
@@ -38,7 +39,12 @@ export async function mount(root) {
     else items = items.filter(f => !f.trashed);
     if (query) items = items.filter(f => (f.name || '').toLowerCase().includes(query));
     if (!items.length) {
-      listBox.append(h('div', { class: 'empty card' }, [h('h3', { text: 'لا توجد ملفات' }), h('p', { class: 'small', text: mode === 'trash' ? 'السلة فارغة.' : 'افتح ملف PDF وسيظهر هنا.' })]));
+      listBox.append(h('div', { class: 'card' }, [emptyState({
+        iconPath: mode === 'trash' ? ICONS.folder : ICONS.file,
+        title: query ? 'لا نتائج مطابقة' : (mode === 'trash' ? 'السلة فارغة' : mode === 'favorites' ? 'لا مفضلة بعد' : 'لا توجد ملفات'),
+        body: query ? 'جرّب كلمة أخرى من اسم الملف.' : (mode === 'trash' ? 'الملفات التي تحذفها تبقى هنا حتى تحذفها نهائيًا.' : 'افتح ملف PDF من جهازك، وسيظهر في المكتبة تلقائيًا.'),
+        actions: query || mode !== 'all' ? [] : [h('button', { class: 'btn btn-primary btn-sm', onclick: async () => { const f = await pickFiles({ accept: '.pdf,application/pdf' }); if (f.length) openFiles(f); } }, ['فتح PDF'])],
+      })]));
       return;
     }
     for (const f of items) {
@@ -51,9 +57,9 @@ export async function mount(root) {
         h('div', { class: 'row' }, [
           f.trashed
             ? h('button', { class: 'btn btn-sm', text: 'استرجاع', onclick: async (e) => { e.stopPropagation(); await db.restoreFile(f.id); toastOk('تم الاسترجاع'); refresh(); } })
-            : h('button', { class: 'icon-btn', title: 'مفضلة', html: f.favorite ? '★' : '☆', onclick: async (e) => { e.stopPropagation(); await db.toggleFavorite(f.id); refresh(); } }),
-          h('button', { class: 'icon-btn', title: 'تنزيل', html: '↓', onclick: async (e) => { e.stopPropagation(); const rec = await db.getFile(f.id); if (rec?.bytes) download(rec.bytes, rec.name); } }),
-          h('button', { class: 'icon-btn', title: 'حذف', html: '🗑', onclick: async (e) => {
+            : h('button', { class: 'icon-btn', title: 'مفضلة', html: '<svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 4l2.5 5.2 5.5.8-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.5-.8Z" fill="' + (f.favorite ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>', onclick: async (e) => { e.stopPropagation(); await db.toggleFavorite(f.id); refresh(); } }),
+          h('button', { class: 'icon-btn', title: 'تنزيل', html: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M8 11l4 4 4-4"/><path d="M5 19h14"/></svg>', onclick: async (e) => { e.stopPropagation(); const rec = await db.getFile(f.id); if (rec?.bytes) download(rec.bytes, rec.name); } }),
+          h('button', { class: 'icon-btn', title: 'حذف', html: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/></svg>', onclick: async (e) => {
             e.stopPropagation();
             if (f.trashed) {
               if (await confirmDialog('حذف الملف نهائيًا؟ لا يمكن التراجع.', { danger: true, okLabel: 'حذف نهائي' })) { await db.deleteFileForever(f.id); toastOk('تم الحذف'); refresh(); }
