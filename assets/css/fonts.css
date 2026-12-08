@@ -1,0 +1,11 @@
+/* Cairo + Tajawal (SIL Open Font License) — bundled locally, no external requests */
+@font-face{font-family:'Cairo';font-style:normal;font-weight:400;font-display:swap;src:url(../fonts/ui/cairo-arabic-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Cairo';font-style:normal;font-weight:600;font-display:swap;src:url(../fonts/ui/cairo-arabic-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Cairo';font-style:normal;font-weight:700;font-display:swap;src:url(../fonts/ui/cairo-arabic-700-normal.woff2) format('woff2')}
+@font-face{font-family:'Cairo';font-style:normal;font-weight:400;font-display:swap;src:url(../fonts/ui/cairo-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:'Cairo';font-style:normal;font-weight:600;font-display:swap;src:url(../fonts/ui/cairo-latin-600-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:'Cairo';font-style:normal;font-weight:700;font-display:swap;src:url(../fonts/ui/cairo-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:400;font-display:swap;src:url(../fonts/ui/tajawal-arabic-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:700;font-display:swap;src:url(../fonts/ui/tajawal-arabic-700-normal.woff2) format('woff2')}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:400;font-display:swap;src:url(../fonts/ui/tajawal-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:700;font-display:swap;src:url(../fonts/ui/tajawal-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-206F}

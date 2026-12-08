@@ -1,0 +1,12 @@
+{
+  "name": "PDF STUDIO",
+  "short_name": "PDF Studio",
+  "description": "محرر ومنشئ وقارئ PDF يعمل داخل المتصفح",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0e1014",
+  "theme_color": "#2f62ff",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [{ "src": "./assets/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
