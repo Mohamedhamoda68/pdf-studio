@@ -70,6 +70,7 @@ const VIEW_LOADERS = {
   compress: () => import('./views/compress.js'),
   annotate: () => import('./views/annotate.js'),
   forms: () => import('./views/forms.js'),
+  designer: () => import('./views/designer.js'),
   editor: () => import('./views/editor.js'),
   security: () => import('./views/security.js'),
   print: () => import('./views/print.js'),
