@@ -6,3 +6,5 @@ test/*probe*.mjs
 test/bisect.mjs
 test/diff-probe.mjs
 test/render-probe.mjs
+test/
+comma-test.html

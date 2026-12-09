@@ -68,7 +68,7 @@ export async function mount(root) {
       if (!text) {
         outBox.replaceChildren(emptyState({ iconPath: ICONS.alert, title: 'لم يُعثر على نص', body: 'الصفحة قد تكون فارغة أو الصورة غير واضحة.' }));
       } else {
-        const area = h('textarea', { class: 'textarea', style: { minHeight: '260px', direction: 'rtl', fontSize: '13px' } });
+        const area = h('textarea', { class: 'textarea', style: { minHeight: '260px', direction: 'rtl', textAlign: 'right', fontSize: '13px' } });
         area.value = text;
         outBox.replaceChildren(
           h('div', { class: 'card-head' }, [

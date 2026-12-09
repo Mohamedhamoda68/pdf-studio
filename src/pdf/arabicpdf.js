@@ -35,7 +35,21 @@ export function visualRuns(text, base = 'rtl') {
  * order because fontkit reverses them itself.
  */
 export function drawTextLine(page, font, text, { x, y, size, color, align = 'right' }) {
-  const runs = visualRuns(text);
+  // Split runs so that Arabic punctuation never travels through a Latin run:
+  // fontkit lays a Latin run out with Latin shaping and picks the wrong glyph.
+  const runs = [];
+  for (const r of visualRuns(text)) {
+    if (r.rtl) { runs.push(r); continue; }
+    let buf = '';
+    let bufAscii = true;
+    for (const ch of r.text) {
+      const ascii = ch.charCodeAt(0) < 128;
+      if (buf && ascii !== bufAscii) { runs.push({ rtl: !bufAscii, text: buf }); buf = ''; }
+      bufAscii = ascii;
+      buf += ch;
+    }
+    if (buf) runs.push({ rtl: !bufAscii, text: buf });
+  }
   const drawn = runs.map(r => {
     const logical = r.rtl ? r.text.split('').reverse().map(mirror).join('') : r.text;
     return { logical, width: font.widthOfTextAtSize(logical, size) };
