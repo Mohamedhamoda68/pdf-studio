@@ -429,6 +429,9 @@ export async function mount(root) {
 
   wrap.append(h('div', { class: 'card' }, [
     h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, [modeEditBtn, modeAddBtn, sizeSel, swatches, imgBtn, prevBtn, nextBtn, pageLabel, applyBtn, dlBtn]),
+    h('div', { style: { marginTop: '8px' } }, [
+      h('button', { class: 'btn btn-sm', text: 'ارسم بالقلم والهايلايتر فوق الصفحة ←', onclick: () => (location.hash = '#/ink') }),
+    ]),
     h('div', { style: { position: 'relative', display: 'inline-block', marginTop: '10px' } }, [canvas]),
     status,
     list,

@@ -42,8 +42,8 @@ const TOOLS = [
   { id: 'pen', label: 'قلم', title: 'قلم حر' },
   { id: 'hl', label: 'هايلايتر', title: 'هايلايتر شفاف' },
   { id: 'eraser', label: 'أستيكة', title: 'أستيكة: تمسح الخط كله' },
-  { id: 'rect', label: 'مستطيل', title: 'مستطيل' },
   { id: 'drect', label: 'متقطع', title: 'مستطيل متقطع' },
+  { id: 'rect', label: 'مستطيل', title: 'مستطيل' },
   { id: 'arrow', label: 'سهم', title: 'سهم' },
   { id: 'ellipse', label: 'بيضاوي', title: 'بيضاوي' },
   { id: 'image', label: 'صورة', title: 'إدراج صورة على الصفحة' },
@@ -93,7 +93,7 @@ export async function mount(root) {
   const toolRow = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', alignItems: 'center' } });
   for (const tdef of TOOLS) {
     const btn = h('button', {
-      class: 'btn btn-sm', title: tdef.title, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' },
+      class: 'btn btn-sm ink-tool', title: tdef.title, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' },
       html: `${svg(IC[tdef.id])}<span>${tdef.label}</span>`,
       onclick: () => setTool(tdef.id),
     });
@@ -101,8 +101,8 @@ export async function mount(root) {
     toolRow.append(btn);
   }
 
-  const undoBtn = h('button', { class: 'btn btn-sm', title: 'تراجع (Ctrl+Z)', html: `${svg(IC.undo)}<span>تراجع</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => undo() });
-  const redoBtn = h('button', { class: 'btn btn-sm', title: 'إعادة (Ctrl+Shift+Z)', html: `${svg(IC.redo)}<span>إعادة</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => redo() });
+  const undoBtn = h('button', { class: 'btn btn-sm ink-tool', title: 'تراجع (Ctrl+Z)', html: `${svg(IC.undo)}<span>تراجع</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => undo() });
+  const redoBtn = h('button', { class: 'btn btn-sm ink-tool', title: 'إعادة (Ctrl+Shift+Z)', html: `${svg(IC.redo)}<span>إعادة</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => redo() });
 
   const swatches = h('div', { class: 'row', style: { gap: '5px', alignItems: 'center' } });
   for (const c of PALETTE) {
@@ -125,7 +125,7 @@ export async function mount(root) {
   ]);
   weightSel.onchange = () => { weight = Number(weightSel.value); };
 
-  const clearBtn = h('button', { class: 'btn btn-sm btn-ghost', title: 'مسح كل الرسم (ينفع تراجع)', html: `${svg(IC.trash)}<span>مسح الكل</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => clearAll() });
+  const clearBtn = h('button', { class: 'btn btn-sm btn-ghost ink-tool', title: 'مسح كل الرسم (ينفع تراجع)', html: `${svg(IC.trash)}<span>مسح الكل</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => clearAll() });
 
   const applyBtn = h('button', { class: 'btn btn-primary', text: 'تثبيت في PDF' });
 
@@ -217,7 +217,7 @@ export async function mount(root) {
   function setTool(id) {
     tool = id;
     for (const [tid, btn] of toolBtns) {
-      btn.className = 'btn btn-sm' + (tid === id ? ' btn-primary' : '');
+      btn.className = 'btn btn-sm ink-tool' + (tid === id ? ' btn-primary' : '');
     }
     const drawingMode = id !== 'browse';
     for (const entry of viewer.entries) {
