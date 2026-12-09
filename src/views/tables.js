@@ -168,29 +168,31 @@ export async function mount(root) {
         if (!it.str || !it.str.trim()) continue;
         const pos = cellOf(grid, it.transform[4], it.transform[5]);
         if (!pos) continue;
-        cells[pos.r][pos.c].push({ x: it.transform[4], str: it.str });
+        cells[pos.r][pos.c].push({ x: it.transform[4], w: it.width || 0, str: it.str });
         placed++;
       }
       if (placed < 2) continue;
+      const isRtlTable = cells.flat().some((c) => c.some((o) => /[\u0600-\u06FF\uFB50-\uFEFF]/.test(o.str)));
       const table = cells.map((r) => r.map((c) => {
         const sorted = c.sort((a, b) => a.x - b.x);
         const joined = sorted.map((o) => o.str).join('');
         const rtl = /[\u0600-\u06FF\uFB50-\uFEFF]/.test(joined);
         const seq = rtl ? sorted.slice().reverse() : sorted;
-        const deltas = [];
-        for (let i = 1; i < sorted.length; i++) deltas.push(sorted[i].x - sorted[i - 1].x);
-        const pitch = deltas.length ? deltas.slice().sort((a, b) => a - b)[Math.floor(deltas.length / 2)] : 0;
         let out2 = '';
         for (let i = 0; i < seq.length; i++) {
-          if (i && pitch > 0) {
+          if (i) {
+            // a real word space is the gap left after the previous glyph advance
             const prev = seq[i - 1], cur = seq[i];
-            if (Math.abs(cur.x - prev.x) > pitch * 2.7) out2 += ' ';
+            const gap = rtl ? prev.x - (cur.x + cur.w) : cur.x - (prev.x + prev.w);
+            if (gap > 1.4) out2 += ' ';
           }
           out2 += seq[i].str;
         }
         return out2.replace(/\s+/g, ' ').trim();
       }));
-      found.push({ page: i, table, rows, cols });
+      // an RTL table reads right to left, so its first column is the rightmost one
+      const ordered = isRtlTable ? table.map((r) => r.slice().reverse()) : table;
+      found.push({ page: i, table: ordered, rows, cols, rtl: isRtlTable });
       status.textContent = `فحصت ${i} من ${n} صفحة — لقيت ${found.length} جدول…`;
     }
 
@@ -217,7 +219,7 @@ export async function mount(root) {
       out.append(h('div', { style: { marginBottom: '18px' } }, [
         h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', marginBottom: '6px' } }, [
           h('strong', { text: `جدول في صفحة ${t.page}` }),
-          h('span', { class: 'small muted', text: `${t.rows} صف × ${t.cols} عمود` }),
+          h('span', { class: 'small muted', text: `${t.rows} صف × ${t.cols} عمود${t.rtl ? ' · الأعمدة بترتيب القراءة من اليمين' : ''}` }),
           csvBtn, htmlBtn,
         ]),
         h('div', { style: { overflowX: 'auto' } }, [
