@@ -66,6 +66,7 @@ const VIEW_LOADERS = {
   settings: () => import('./views/settings.js'),
   creator: () => import('./views/creator.js'),
   ocr: () => import('./views/ocr.js'),
+  convert: () => import('./views/convert.js'),
 };
 
 let currentView = null;
