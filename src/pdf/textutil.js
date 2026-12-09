@@ -55,7 +55,36 @@ export function wordsToLogical(words) {
     .trim();
 }
 
-export function lineText(items) { return wordsToLogical(buildWords(items)); }
+export function lineText(items) {
+  // 1) rebuild the line's visual character stream, inserting a space only where
+  //    PDF.js left a real horizontal gap between items.
+  let vis = '';
+  let prevEnd = null;
+  for (const it of items) {
+    const str = it.str;
+    if (!str) continue;
+    const h = it.height || 10;
+    if (prevEnd !== null && it.x - prevEnd > h * 0.22 && !/\s$/.test(vis) && !/^\s/.test(str)) vis += ' ';
+    vis += str;
+    prevEnd = it.x + (it.width || 0);
+  }
+  // 2) visual -> logical: reverse each maximal right-to-left run, leave Latin
+  //    and digits in place, then fold presentation forms to base letters.
+  const chars = Array.from(vis);
+  let out = '';
+  let i = 0;
+  while (i < chars.length) {
+    if (AR.test(chars[i])) {
+      let j = i;
+      while (j < chars.length && (AR.test(chars[j]) || chars[j] === ' ')) j++;
+      let end = j;
+      while (end > i && chars[end - 1] === ' ') end--;
+      out += chars.slice(i, end).reverse().join('') + chars.slice(end, j).join('');
+      i = j;
+    } else { out += chars[i]; i += 1; }
+  }
+  return out.normalize('NFKC').replace(/\s+/g, ' ').trim();
+}
 
 export function pageText(items) {
   return groupLines(items).map(l => lineText(l.items)).filter(Boolean).join('\n');
@@ -63,5 +92,5 @@ export function pageText(items) {
 
 /** Normalize for search: fold presentation forms, drop diacritics, collapse spaces. */
 export function normForSearch(s) {
-  return (s || '').normalize('NFKC').replace(/[\u064B-\u0652\u0670\u0640]/g, '').replace(/\s+/g, ' ').toLowerCase().trim();
+  return (s || '').normalize('NFKC').replace(/[\u064B-\u0652\u0670\u0640]/g, '').replace(/\s+/g, '').toLowerCase().trim();
 }
