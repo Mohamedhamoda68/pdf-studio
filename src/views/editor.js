@@ -1,6 +1,9 @@
-// Editor: place text boxes and images on top of a page, move them, then burn
-// them into a new PDF. Editing text that already lives inside the PDF is a
-// different job and is not claimed here.
+// Editor: (1) in-place text replacement - the original text is covered with a
+// plate of the page background colour and the new text is drawn at the same
+// spot with the same size, so it reads as if it was always there. The original
+// drawing commands stay in the content stream under the plate, so this is a
+// cover-and-redraw, not a true content-stream edit.
+// (2) new text boxes and images on top of the page.
 import { h, download, pickFiles } from '../core/util.js';
 import { getTab } from '../core/store.js';
 import { toastOk, toastErr, toastWarn } from '../ui/toast.js';
@@ -10,10 +13,102 @@ import { renderPageBitmap } from '../pdf/raster.js';
 
 const COLORS = ['#111827', '#1d4ed8', '#b91c1c', '#047857', '#7c3aed'];
 const SCALE = 1.3;
+const AR = /[\u0600-\u06FF\u0750-\u077F]/;
 
 function hexRgb(hex) {
   const n = parseInt(hex.replace('#', ''), 16);
   return { type: 'RGB', red: ((n >> 16) & 255) / 255, green: ((n >> 8) & 255) / 255, blue: (n & 255) / 255 };
+}
+
+/* ---------- ink scanning: find the text that sits under a click ---------- */
+
+function pageBgColor(ctx, w, h) {
+  const pts = [];
+  const sx = Math.max(1, Math.floor(w / 30)), sy = Math.max(1, Math.floor(h / 30));
+  for (let x = 1; x < w; x += sx) { pts.push([x, 1], [x, h - 2]); }
+  for (let y = 1; y < h; y += sy) { pts.push([1, y], [w - 2, y]); }
+  const counts = new Map();
+  for (const [x, y] of pts) {
+    const d = ctx.getImageData(x, y, 1, 1).data;
+    const k = d[0] + ',' + d[1] + ',' + d[2];
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  let best = '255,255,255', n = -1;
+  for (const [k, v] of counts) if (v > n) { n = v; best = k; }
+  const [r, g, b] = best.split(',').map(Number);
+  return { rgb: [r, g, b], css: `rgb(${r}, ${g}, ${b})` };
+}
+
+function inkAt(data, i, bg, tol) {
+  return Math.abs(data[i] - bg[0]) > tol || Math.abs(data[i + 1] - bg[1]) > tol || Math.abs(data[i + 2] - bg[2]) > tol;
+}
+
+function findTextRect(ctx, x, y, bg) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  x = Math.round(x); y = Math.round(y);
+  if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) return null;
+  const colInk = (cx, y0, y1) => {
+    const top = Math.max(0, y0), hh = Math.min(H, y1) - top;
+    if (hh <= 0 || cx < 0 || cx >= W) return false;
+    const d = ctx.getImageData(cx, top, 1, hh).data;
+    for (let i = 0; i < d.length; i += 4) if (inkAt(d, i, bg, 34)) return true;
+    return false;
+  };
+  let cx = -1;
+  for (const dx of [0, 1, -1, 2, -2, 3, -3, 5, -5, 8, -8, 12, -12]) {
+    if (colInk(x + dx, y - 42, y + 42)) { cx = x + dx; break; }
+  }
+  if (cx < 0) return null;
+  let top = y, bot = y;
+  while (top > 0 && colInk(cx, top - 1, top)) top--;
+  while (bot < H - 1 && colInk(cx, bot + 1, bot + 2)) bot++;
+  if (bot - top < 3 || bot - top > 95) return null;
+  const gap = Math.max(8, Math.round((bot - top) * 2.2));
+  let left = cx, right = cx, miss = 0;
+  while (left > 1 && miss <= gap) { if (colInk(left - 1, top, bot + 1)) { left--; miss = 0; } else { left--; miss++; } }
+  left += miss;
+  miss = 0;
+  while (right < W - 2 && miss <= gap) { if (colInk(right + 1, top, bot + 1)) { right++; miss = 0; } else { right++; miss++; } }
+  right -= miss;
+  if (right - left < 2) return null;
+  // pad the plate so the original glyphs cannot peek out above or below it
+  const padY = Math.round((bot - top) * 0.28);
+  const base = bot - (bot - top) * 0.08;
+  const y0 = top - padY;
+  return { x: left - 2, y: y0, w: right - left + 5, h: bot - top + padY * 2, base };
+}
+
+/* Shrink the new text so it never spills outside the plate it replaces. */
+function fitSize(text, size, maxW) {
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `${size}px Cairo, Tajawal, sans-serif`;
+  const w = ctx.measureText(text).width;
+  if (w > maxW && w > 0) return Math.max(6, size * (maxW / w));
+  return size;
+}
+
+/* The text PDF.js already extracted for that spot, so the box opens prefilled. */
+async function textUnder(page, rect) {
+  try {
+    const tc = await page.getTextContent();
+    const vp = page.getViewport({ scale: SCALE });
+    const hits = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const tx = it.transform;
+      const ix = tx[4] * SCALE;
+      const iy = vp.height - tx[5] * SCALE;
+      const fh = Math.hypot(tx[2], tx[3]) * SCALE;
+      if (iy >= rect.y - 3 && iy <= rect.y + rect.h + 3 && ix >= rect.x - 6 && ix <= rect.x + rect.w + 6) hits.push({ str: it.str, x: ix, fh });
+    }
+    if (!hits.length) return null;
+    hits.sort((a, b) => a.x - b.x);
+    const joined = hits.map((h) => h.str);
+    const text = AR.test(joined.join('')) ? joined.reverse().join(' ') : joined.join(' ');
+    window.__lastTextUnder = { n: hits.length, text, fh: hits.reduce((a, b) => Math.max(a, b.fh), 0) };
+    const fh = hits.reduce((a, b) => Math.max(a, b.fh), 0);
+    return { text, fontH: fh };
+  } catch (e) { window.__lastTextUnderErr = String(e && e.message || e); return null; }
 }
 
 export async function applyElements(tab, elements, { onProgress } = {}) {
@@ -30,7 +125,15 @@ export async function applyElements(tab, elements, { onProgress } = {}) {
     const page = pages[i];
     const H = page.getHeight();
     for (const el of elements.filter((e) => e.page === i + 1)) {
-      if (el.type === 'text') {
+      if (el.type === 'replace') {
+        const c = el.bg.match(/\d+/g).map(Number);
+        page.drawRectangle({
+          x: el.x / SCALE, y: H - (el.y + el.h) / SCALE, width: el.w / SCALE, height: el.h / SCALE,
+          color: { type: 'RGB', red: c[0] / 255, green: c[1] / 255, blue: c[2] / 255 },
+        });
+        const bx = el.align === 'right' ? el.x + el.w - 2 : el.x + 2;
+        drawTextLine(page, font, el.text, { x: bx / SCALE, y: H - (el.y + (el.bo ?? el.h * 0.88)) / SCALE, size: el.size / SCALE, color: hexRgb(el.color), align: el.align });
+      } else if (el.type === 'text') {
         drawTextLine(page, font, el.text, { x: el.x / SCALE, y: H - el.y / SCALE, size: el.size, color: hexRgb(el.color), align: 'left' });
       } else if (el.type === 'image' && el.bytes) {
         const img = /png/i.test(el.mime) ? await doc.embedPng(el.bytes) : await doc.embedJpg(el.bytes);
@@ -47,7 +150,7 @@ export async function mount(root) {
   root.append(wrap);
   wrap.append(h('div', { style: { marginBottom: '18px' } }, [
     h('h2', { style: { margin: '0 0 6px' }, text: 'محرر PDF' }),
-    h('p', { class: 'small muted', style: { margin: '0' }, text: 'ضيف نصوص وصور فوق الصفحة، حرّكها بالسحب، وبعدين ثبّتها في ملف جديد. تعديل نص موجود جوّه الـPDF مش مدعوم.' }),
+    h('p', { class: 'small muted', style: { margin: '0' }, text: 'دوس على نص موجود في الصفحة واكتب بدله: بنغطّي النص الأصلي بلون خلفية الصفحة ونكتب النص الجديد في نفس المكان بنفس الحجم. أو ضيف نص جديد وصور فوق الصفحة. الأصل بيفضل في طبقة تحت الغطاء (مش بيتمسح من محتوى الملف).' }),
   ]));
   if (!tab) {
     wrap.append(h('div', { class: 'card' }, [
@@ -63,6 +166,8 @@ export async function mount(root) {
   let size = 16;
   let pendingImage = null;
   let dragging = null;
+  let mode = 'replace';
+  let bg = { rgb: [255, 255, 255], css: 'rgb(255, 255, 255)' };
 
   const canvas = h('canvas', { style: { borderRadius: '10px', boxShadow: '0 6px 24px rgba(15,23,42,.14)', cursor: 'crosshair', maxWidth: '100%' } });
   const list = h('div', { class: 'small muted', style: { marginTop: '10px' } });
@@ -74,7 +179,18 @@ export async function mount(root) {
   const drawAll = () => {
     const ctx = canvas.getContext('2d');
     for (const el of elements.filter((e) => e.page === pageNum)) {
-      if (el.type === 'text') {
+      if (el.type === 'replace') {
+        ctx.save();
+        ctx.fillStyle = el.bg;
+        ctx.fillRect(el.x, el.y, el.w, el.h);
+        ctx.fillStyle = el.color;
+        ctx.font = `${el.size}px Cairo, Tajawal, sans-serif`;
+        ctx.direction = el.rtl ? 'rtl' : 'ltr';
+        ctx.textAlign = el.align === 'right' ? 'right' : 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(el.text, el.align === 'right' ? el.x + el.w - 2 : el.x + 2, el.y + (el.bo ?? el.h * 0.88));
+        ctx.restore();
+      } else if (el.type === 'text') {
         ctx.save();
         ctx.fillStyle = el.color;
         ctx.font = `${el.size}px Cairo, Tajawal, sans-serif`;
@@ -94,6 +210,7 @@ export async function mount(root) {
     canvas.width = Math.floor(vp.width);
     canvas.height = Math.floor(vp.height);
     await renderPageBitmap(page, vp, canvas, { background: '#ffffff' }).promise;
+    bg = pageBgColor(canvas.getContext('2d'), canvas.width, canvas.height);
     drawAll();
     pageLabel.textContent = `صفحة ${pageNum} من ${tab.numPages}`;
     updateList();
@@ -101,6 +218,7 @@ export async function mount(root) {
 
   const hitTest = (x, y) => [...elements].reverse().find((e) => e.page === pageNum && (() => {
     const ctx = canvas.getContext('2d');
+    if (e.type === 'replace') return x >= e.x && x <= e.x + e.w && y >= e.y && y <= e.y + e.h;
     if (e.type === 'text') {
       ctx.save();
       ctx.font = `${e.size}px Cairo, Tajawal, sans-serif`;
@@ -142,6 +260,22 @@ export async function mount(root) {
       updateList();
       return;
     }
+    if (mode === 'replace') {
+      const rect = findTextRect(canvas.getContext('2d'), d.x, d.y, bg.rgb);
+      if (!rect) { toastWarn('مفيش نص تحت النقطة دي. دوس على حرف من النص الأصلي، أو حوّل لوضع «إضافة نص».'); return; }
+      const found = await textUnder(await tab.pdfjsDoc.getPage(pageNum), rect);
+      const text = await promptText({ title: 'تعديل نص موجود', label: 'النص الجديد (المكان والحجم محفوظين)', value: found?.text || '' });
+      if (text == null) return;
+      const rtl = AR.test(text);
+      elements.push({
+        page: pageNum, type: 'replace', x: rect.x, y: rect.y, w: rect.w, h: rect.h, bo: rect.base - rect.y,
+        text, size: fitSize(text, found?.fontH || rect.h * 0.7, rect.w - 4), color: COLORS[0], bg: bg.css,
+        rtl, align: rtl ? 'right' : 'left',
+      });
+      drawAll();
+      updateList();
+      return;
+    }
     const text = await promptText({ title: 'إضافة نص', label: 'النص', value: '' });
     if (!text) return;
     elements.push({ page: pageNum, type: 'text', x: d.x, y: d.y, text, size, color });
@@ -154,7 +288,7 @@ export async function mount(root) {
     if (!elements.length) { list.textContent = 'مفيش عناصر لسه. اضغط على الصفحة عشان تضيف نص، أو اختار صورة الأول.'; return; }
     elements.forEach((el, i) => {
       list.append(h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', padding: '3px 0' } }, [
-        h('span', { text: `${el.type === 'text' ? 'نص' : 'صورة'} — صفحة ${el.page}${el.type === 'text' ? ': ' + el.text.slice(0, 24) : ''}` }),
+        h('span', { text: `${el.type === 'text' ? 'نص جديد' : el.type === 'replace' ? 'نص معدّل' : 'صورة'} — صفحة ${el.page}${el.type !== 'image' ? ': ' + el.text.slice(0, 24) : ''}` }),
         h('button', { class: 'btn btn-sm', text: 'حذف', onclick: () => { elements.splice(i, 1); drawAll(); updateList(); } }),
       ]));
     });
@@ -166,6 +300,16 @@ export async function mount(root) {
     style: { width: '22px', height: '22px', borderRadius: '6px', background: c, border: '1px solid rgba(15,23,42,.15)', cursor: 'pointer' },
     onclick: () => { color = c; },
   })));
+
+  const modeEditBtn = h('button', { class: 'btn btn-sm btn-primary', text: 'تحرير نص موجود' });
+  const modeAddBtn = h('button', { class: 'btn btn-sm', text: 'إضافة نص' });
+  const syncMode = () => {
+    modeEditBtn.className = 'btn btn-sm' + (mode === 'replace' ? ' btn-primary' : '');
+    modeAddBtn.className = 'btn btn-sm' + (mode === 'add' ? ' btn-primary' : '');
+    canvas.style.cursor = mode === 'replace' ? 'text' : 'crosshair';
+  };
+  modeEditBtn.onclick = () => { mode = 'replace'; syncMode(); };
+  modeAddBtn.onclick = () => { mode = 'add'; syncMode(); };
 
   const imgBtn = h('button', { class: 'btn btn-sm', text: 'اختيار صورة' });
   imgBtn.onclick = async () => {
@@ -206,12 +350,13 @@ export async function mount(root) {
   };
 
   wrap.append(h('div', { class: 'card' }, [
-    h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, [sizeSel, swatches, imgBtn, prevBtn, nextBtn, pageLabel, applyBtn, dlBtn]),
+    h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, [modeEditBtn, modeAddBtn, sizeSel, swatches, imgBtn, prevBtn, nextBtn, pageLabel, applyBtn, dlBtn]),
     h('div', { style: { position: 'relative', display: 'inline-block', marginTop: '10px' } }, [canvas]),
     status,
     list,
     h('p', { class: 'small muted', style: { marginTop: '12px' }, text: 'النصوص بتترسم بخط Cairo مع تشكيل عربي كامل. العناصر بتتثبّت في مكانها على الصفحة اللي حطيتها فيها.' }),
   ]));
+  syncMode();
   await render();
   return () => {};
 }
