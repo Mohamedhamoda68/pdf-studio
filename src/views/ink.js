@@ -4,7 +4,7 @@
 import { h, download, clamp, pickFiles, readFileAsDataURL } from '../core/util.js';
 import { getTab } from '../core/store.js';
 import { toastOk, toastErr, toastWarn } from '../ui/toast.js';
-import { promptText } from '../ui/dialog.js';
+import { promptText, openModal } from '../ui/dialog.js';
 import { emptyState, ICONS } from '../ui/states.js';
 import { PdfViewer } from '../pdf/viewer.js';
 import {
@@ -28,6 +28,7 @@ const IC = {
   ellipse: '<ellipse cx="12" cy="12" rx="8" ry="6"/>',
   text: '<path d="M5 6h14M12 6v12"/>',
   pin: '<path d="M12 21s6-5.5 6-10a6 6 0 1 0-12 0c0 4.5 6 10 6 10Z"/><circle cx="12" cy="11" r="2"/>',
+  sign: '<path d="M4 18c3-1 4-9 6-9s1 7 3 7 2-5 4-5 2 4 3 4"/><path d="M3 21h18"/>',
   image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
   undo: '<path d="M9 8H5V4"/><path d="M5 8a8 8 0 1 1 1 9"/>',
   redo: '<path d="M15 8h4V4"/><path d="M19 8a8 8 0 1 0-1 9"/>',
@@ -48,6 +49,7 @@ const TOOLS = [
   { id: 'ellipse', label: 'بيضاوي', title: 'بيضاوي' },
   { id: 'image', label: 'صورة', title: 'إدراج صورة على الصفحة' },
   { id: 'text', label: 'نص', title: 'إضافة نص على الصفحة' },
+  { id: 'sign', label: 'توقيع', title: 'ارسم توقيعك بإيدك وحطه على الصفحة' },
   { id: 'pin', label: 'تعليق', title: 'تعليق مربوط بموضع على الصفحة' },
 ];
 
@@ -439,6 +441,11 @@ export async function mount(root) {
       addImage(entry.num, p);
       return;
     }
+    if (tool === 'sign') {
+      drawing = null;
+      addSignature(entry.num, p);
+      return;
+    }
     const width = SHAPES.has(tool) ? WEIGHTS.shape[weight] : WEIGHTS[tool][weight];
     if (tool === 'pen' || tool === 'hl') {
       drawing = {
@@ -508,6 +515,95 @@ export async function mount(root) {
     const size = 14;
     items.push({ type: 'text', page, x: p.x, y: p.y, text, size, color, rtl });
     commit(); paintAll();
+  }
+
+  /** Draw a signature with a finger or a pen; returns a cropped transparent PNG. */
+  function signaturePad() {
+    return new Promise((resolve) => {
+      const cv = h('canvas', {
+        width: 560, height: 240,
+        style: { width: '100%', maxWidth: '560px', height: 'auto', background: '#fff', borderRadius: '10px', border: '1px dashed rgba(15,23,42,.35)', touchAction: 'none', cursor: 'crosshair' },
+      });
+      const ctx = cv.getContext('2d');
+      let down = false, last = null, dirty = false;
+      const pt = (e) => {
+        const r = cv.getBoundingClientRect();
+        return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+      };
+      cv.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        try { cv.setPointerCapture(e.pointerId); } catch {}
+        down = true; last = pt(e); dirty = true;
+      });
+      cv.addEventListener('pointermove', (e) => {
+        if (!down) return;
+        const q = pt(e);
+        ctx.strokeStyle = '#0b1220';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(last.x, last.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.stroke();
+        last = q;
+      });
+      const up = () => { down = false; };
+      cv.addEventListener('pointerup', up);
+      cv.addEventListener('pointercancel', up);
+      const clear = () => { ctx.clearRect(0, 0, cv.width, cv.height); dirty = false; };
+
+      openModal({
+        title: 'توقيعك',
+        body: h('div', {}, [
+          h('p', { class: 'small muted', style: { margin: '0 0 8px' }, text: 'ارسم بإيدك في المربع. بيتحفظ كصورة شفافة، فبيتحط على الصفحة زي أي عنصر.' }),
+          cv,
+        ]),
+        actions: [
+          { label: 'إلغاء', kind: 'btn-ghost', onClick: () => resolve(null) },
+          { label: 'امسح', kind: 'btn-ghost', onClick: () => { clear(); return true; } },
+          {
+            label: 'استخدم التوقيع', kind: 'btn-primary',
+            onClick: () => {
+              if (!dirty) { toastWarn('ارسم توقيعك الأول'); return true; }
+              // crop to the ink so the placed signature has no empty margins
+              const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+              let x0 = cv.width, y0 = cv.height, x1 = -1, y1 = -1;
+              for (let y = 0; y < cv.height; y++) {
+                for (let x = 0; x < cv.width; x++) {
+                  if (d[(y * cv.width + x) * 4 + 3] > 12) {
+                    if (x < x0) x0 = x; if (x > x1) x1 = x;
+                    if (y < y0) y0 = y; if (y > y1) y1 = y;
+                  }
+                }
+              }
+              if (x1 < 0) { toastWarn('مفيش توقيع في المربع'); return true; }
+              const pad = 6;
+              const w = Math.min(cv.width, x1 - x0 + pad * 2);
+              const hgt = Math.min(cv.height, y1 - y0 + pad * 2);
+              const out = document.createElement('canvas');
+              out.width = w; out.height = hgt;
+              out.getContext('2d').drawImage(cv, x0 - pad, y0 - pad, w, hgt, 0, 0, w, hgt);
+              resolve({ dataUrl: out.toDataURL('image/png'), ratio: hgt / w });
+              return false;
+            },
+          },
+        ],
+        onClose: () => resolve(null),
+      });
+    });
+  }
+
+  async function addSignature(page, p) {
+    const sig = await signaturePad();
+    if (!sig) return;
+    const bin = atob(sig.dataUrl.split(',')[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const w = 140;
+    items.push({ type: 'image', page, x: p.x, y: p.y - w * sig.ratio, w, h: w * sig.ratio, mime: 'image/png', dataUrl: sig.dataUrl, bytes: Array.from(bytes) });
+    commit(); paintAll();
+    toastOk('التوقيع اتحط على الصفحة');
   }
 
   async function addImage(page, p) {
