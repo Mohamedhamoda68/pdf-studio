@@ -72,6 +72,7 @@ const VIEW_LOADERS = {
   forms: () => import('./views/forms.js'),
   editor: () => import('./views/editor.js'),
   security: () => import('./views/security.js'),
+  print: () => import('./views/print.js'),
 };
 
 let currentView = null;
