@@ -7,12 +7,13 @@ import { groupLines, lineText, normForSearch } from './textutil.js';
 const PAGE_PADDING = 16;
 
 export class PdfViewer {
-  constructor({ container, tab, onPageChange, onZoomChange, onReady }) {
+  constructor({ container, tab, onPageChange, onZoomChange, onReady, onPageRendered }) {
     this.container = container;
     this.tab = tab;
     this.onPageChange = onPageChange;
     this.onZoomChange = onZoomChange;
     this.onReady = onReady;
+    this.onPageRendered = onPageRendered;
     this.entries = [];
     this.scale = 1;
     this.zoomMode = 'fit-width';
@@ -62,12 +63,13 @@ export class PdfViewer {
         h('canvas'),
         h('div', { class: 'textLayer' }),
         h('div', { class: 'hlLayer' }),
+        h('div', { class: 'inkLayer', html: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' }),
         h('div', { class: 'page-spinner' }),
         h('div', { class: 'page-num', text: String(n) }),
       ]);
       el.style.width = '600px';
       el.style.height = '800px';
-      const entry = { num: n, el, rendered: false, rendering: false, token: 0, want: false, canvas: el.querySelector('canvas'), textLayer: el.querySelector('.textLayer'), hlLayer: el.querySelector('.hlLayer') };
+      const entry = { num: n, el, rendered: false, rendering: false, token: 0, want: false, viewport: null, canvas: el.querySelector('canvas'), textLayer: el.querySelector('.textLayer'), hlLayer: el.querySelector('.hlLayer'), inkLayer: el.querySelector('.inkLayer') };
       this.entries.push(entry);
       frag.append(el);
     }
@@ -120,6 +122,7 @@ export class PdfViewer {
       if (token !== (entry.token || 0)) { entry.rendering = false; return this.renderPage(entry); }
       const viewport = page.getViewport({ scale: this.scale, rotation: this.tab.rotation });
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      entry.viewport = viewport;
       const canvas = entry.canvas;
       canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
       canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
@@ -136,6 +139,7 @@ export class PdfViewer {
       entry.rendered = true;
       await this.buildTextLayer(entry, viewport);
       if (this._searchQuery) this.highlightPage(entry.num, this._searchQuery);
+      try { this.onPageRendered?.(entry, viewport); } catch (err) { console.warn('onPageRendered', err); }
     } catch (err) {
       if (err?.name !== 'RenderingCancelledException') {
         console.warn('render failed', entry.num, err);

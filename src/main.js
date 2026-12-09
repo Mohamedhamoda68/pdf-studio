@@ -14,6 +14,7 @@ const NAV = [
   { id: 'creator', icon: 'pen' },
   { id: 'designer', icon: 'layout' },
   { id: 'editor', icon: 'edit' },
+  { id: 'ink', icon: 'draw' },
   { id: 'pages', icon: 'pages' },
   { group: 'nav.group.tools' },
   { id: 'ocr', icon: 'scan' },
@@ -53,6 +54,7 @@ const ICONS = {
   shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
   print: '<path d="M7 8V3.5h10V8" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="8" width="16" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 14h10v6.5H7z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   folder: '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+  draw: '<path d="M4 20l1-4L15 6l3 3L8 19Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13 5l3 3" stroke="currentColor" stroke-width="1.6"/>',
   gear: '<circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 3v2.2M12 18.8V21M4.2 7.8l1.9 1.1M17.9 15.1l1.9 1.1M4.2 16.2l1.9-1.1M17.9 8.9l1.9-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" width="18" height="18">${ICONS[name] || ICONS.home}</svg>`;
@@ -76,6 +78,7 @@ const VIEW_LOADERS = {
   text: () => import('./views/text.js'),
   tables: () => import('./views/tables.js'),
   editor: () => import('./views/editor.js'),
+  ink: () => import('./views/ink.js'),
   security: () => import('./views/security.js'),
   print: () => import('./views/print.js'),
 };

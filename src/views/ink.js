@@ -1,0 +1,581 @@
+// Ink workspace: one toolbar above the page, everything reachable without
+// leaving the canvas - pen, highlighter, eraser, shapes, text, anchored
+// comments, undo/redo, zoom and export.
+import { h, download, clamp, pickFiles, readFileAsDataURL } from '../core/util.js';
+import { getTab } from '../core/store.js';
+import { toastOk, toastErr, toastWarn } from '../ui/toast.js';
+import { promptText } from '../ui/dialog.js';
+import { emptyState, ICONS } from '../ui/states.js';
+import { PdfViewer } from '../pdf/viewer.js';
+import {
+  PALETTE, WEIGHTS, PIN_R, flattenInk, pdfToViewport, viewportToPdf, viewportScale,
+  smoothPath, arrowPath, itemAt,
+} from '../pdf/ink.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const AR = /[\u0600-\u06FF\u0750-\u077F]/;
+
+const svg = (p, w = 17) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+
+const IC = {
+  browse: '<path d="M5 3v10l2.6-2.3L9.6 15l2.3-1-2-4.1H14L5 3Z"/>',
+  pen: '<path d="M4 20l1-4 10-10 3 3L8 19Z"/><path d="M14 5l3 3"/>',
+  hl: '<path d="M4 20h5"/><path d="M7 16l7-9 4 3-7 9z"/><path d="M14 5l4 3"/>',
+  eraser: '<path d="M7 20h10"/><path d="M5 15l6-6 6 6-4 4H9Z"/>',
+  rect: '<rect x="4" y="6" width="16" height="12" rx="1.5"/>',
+  drect: '<rect x="4" y="6" width="16" height="12" rx="1.5" stroke-dasharray="3 2.5"/>',
+  arrow: '<path d="M4 18L19 6"/><path d="M13 5h6v6"/>',
+  ellipse: '<ellipse cx="12" cy="12" rx="8" ry="6"/>',
+  text: '<path d="M5 6h14M12 6v12"/>',
+  pin: '<path d="M12 21s6-5.5 6-10a6 6 0 1 0-12 0c0 4.5 6 10 6 10Z"/><circle cx="12" cy="11" r="2"/>',
+  image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
+  undo: '<path d="M9 8H5V4"/><path d="M5 8a8 8 0 1 1 1 9"/>',
+  redo: '<path d="M15 8h4V4"/><path d="M19 8a8 8 0 1 0-1 9"/>',
+  zin: '<path d="M12 5v14M5 12h14"/>',
+  zout: '<path d="M5 12h14"/>',
+  rot: '<path d="M4 12a8 8 0 1 1 2.4 5.7"/><path d="M4 7v5h5"/>',
+  trash: '<path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13"/>',
+};
+
+const TOOLS = [
+  { id: 'browse', label: 'تصفح', title: 'وضع التصفح: الصفحة بتتسكرول عادي باللمس' },
+  { id: 'pen', label: 'قلم', title: 'قلم حر' },
+  { id: 'hl', label: 'هايلايتر', title: 'هايلايتر شفاف' },
+  { id: 'eraser', label: 'أستيكة', title: 'أستيكة: تمسح الخط كله' },
+  { id: 'rect', label: 'مستطيل', title: 'مستطيل' },
+  { id: 'drect', label: 'متقطع', title: 'مستطيل متقطع' },
+  { id: 'arrow', label: 'سهم', title: 'سهم' },
+  { id: 'ellipse', label: 'بيضاوي', title: 'بيضاوي' },
+  { id: 'image', label: 'صورة', title: 'إدراج صورة على الصفحة' },
+  { id: 'text', label: 'نص', title: 'إضافة نص على الصفحة' },
+  { id: 'pin', label: 'تعليق', title: 'تعليق مربوط بموضع على الصفحة' },
+];
+
+const SHAPES = new Set(['rect', 'drect', 'arrow', 'ellipse']);
+
+export async function mount(root) {
+  const tab = getTab();
+  const wrap = h('div', { class: 'page' });
+  root.append(wrap);
+  wrap.append(h('div', { style: { marginBottom: '14px' } }, [
+    h('h2', { style: { margin: '0 0 6px' }, text: 'الحبر والرسم' }),
+    h('p', { class: 'small muted', style: { margin: '0' }, text: 'كل الأدوات في الشريط فوق الصفحة: قلم، هايلايتر، أستيكة، أشكال، نص، وتعليق مربوط بموضع. ارسم على الصفحة وبعدين ثبّت الرسم في ملف PDF جديد.' }),
+  ]));
+  if (!tab || !tab.bytes) {
+    wrap.append(h('div', { class: 'card' }, [emptyState({
+      iconPath: ICONS.file,
+      title: 'افتح ملف PDF الأول',
+      body: 'الحبر بيتحط فوق المستند المفتوح. افتح ملف من جهازك أو من المكتبة.',
+      actions: [h('button', { class: 'btn btn-primary', onclick: () => (location.hash = '#/files') }, ['من المكتبة'])],
+    })]));
+    return () => {};
+  }
+
+  /* ---------- state ---------- */
+  let items = [];
+  let tool = 'browse';
+  let color = PALETTE[0];
+  let weight = 1;                 // index into WEIGHTS
+  let hist = [[]];
+  let hi = 0;
+  let outBytes = null;
+  let drawing = null;             // active gesture
+  let liveEl = null;              // svg node being dragged
+
+  /* ---------- DOM ---------- */
+  const pageLabel = h('span', { class: 'small muted', text: 'صفحة 1' });
+  const zoomLabel = h('span', { class: 'small muted', style: { minWidth: '42px', textAlign: 'center' }, text: '100%' });
+  const hint = h('div', { class: 'small muted', style: { marginTop: '8px' } });
+  const status = h('div', { class: 'small muted', style: { marginTop: '8px' }, dataset: { inkStatus: '1' } });
+  const dlBtn = h('button', { class: 'btn btn-primary', text: 'تنزيل PDF بالرسم', style: { display: 'none' } });
+
+  const toolBtns = new Map();
+  const toolRow = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', alignItems: 'center' } });
+  for (const tdef of TOOLS) {
+    const btn = h('button', {
+      class: 'btn btn-sm', title: tdef.title, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' },
+      html: `${svg(IC[tdef.id])}<span>${tdef.label}</span>`,
+      onclick: () => setTool(tdef.id),
+    });
+    toolBtns.set(tdef.id, btn);
+    toolRow.append(btn);
+  }
+
+  const undoBtn = h('button', { class: 'btn btn-sm', title: 'تراجع (Ctrl+Z)', html: `${svg(IC.undo)}<span>تراجع</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => undo() });
+  const redoBtn = h('button', { class: 'btn btn-sm', title: 'إعادة (Ctrl+Shift+Z)', html: `${svg(IC.redo)}<span>إعادة</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => redo() });
+
+  const swatches = h('div', { class: 'row', style: { gap: '5px', alignItems: 'center' } });
+  for (const c of PALETTE) {
+    const b = h('button', {
+      title: c,
+      style: { width: '22px', height: '22px', borderRadius: '50%', background: c, border: '2px solid transparent', boxShadow: '0 0 0 1px rgba(15,23,42,.18)', cursor: 'pointer' },
+      onclick: () => { color = c; syncSwatches(); },
+    });
+    b.dataset.color = c;
+    swatches.append(b);
+  }
+  const syncSwatches = () => {
+    for (const b of swatches.children) b.style.borderColor = b.dataset.color === color ? 'var(--accent)' : 'transparent';
+  };
+
+  const weightSel = h('select', { class: 'input input-sm', style: { maxWidth: '120px' } }, [
+    h('option', { value: '0', text: 'رفيع' }),
+    h('option', { value: '1', text: 'متوسط', selected: true }),
+    h('option', { value: '2', text: 'عريض' }),
+  ]);
+  weightSel.onchange = () => { weight = Number(weightSel.value); };
+
+  const clearBtn = h('button', { class: 'btn btn-sm btn-ghost', title: 'مسح كل الرسم (ينفع تراجع)', html: `${svg(IC.trash)}<span>مسح الكل</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => clearAll() });
+
+  const applyBtn = h('button', { class: 'btn btn-primary', text: 'تثبيت في PDF' });
+
+  const toolbar = h('div', { class: 'card', style: { padding: '10px 12px', position: 'sticky', top: '0', zIndex: '6' } }, [
+    h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', alignItems: 'center' } }, [
+      toolRow,
+      h('span', { class: 'divider' }),
+      undoBtn, redoBtn,
+      h('span', { class: 'divider' }),
+      swatches, weightSel,
+      h('span', { class: 'divider' }),
+      clearBtn, applyBtn, dlBtn,
+    ]),
+    h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginTop: '8px' } }, [
+      h('button', { class: 'btn btn-sm btn-ghost', html: svg(IC.zout), title: 'تصغير', onclick: () => stepZoom(-0.15) }),
+      zoomLabel,
+      h('button', { class: 'btn btn-sm btn-ghost', html: svg(IC.zin), title: 'تكبير', onclick: () => stepZoom(0.15) }),
+      h('button', { class: 'btn btn-sm btn-ghost', text: 'عرض', title: 'ملء العرض', onclick: () => viewer.applyZoom('fit-width') }),
+      h('button', { class: 'btn btn-sm btn-ghost', html: svg(IC.rot), title: 'تدوير الصفحة', onclick: async () => { await viewer.rotate(90); paintAll(); } }),
+      pageLabel,
+    ]),
+  ]);
+
+  const viewBox = h('div', {
+    style: {
+      position: 'relative', display: 'flex', flexDirection: 'column',
+      height: 'min(66vh, 780px)', minHeight: '340px', marginTop: '10px',
+      border: '1px solid var(--border)', borderRadius: '14px', overflow: 'hidden', background: 'var(--bg-soft, #eef1f6)',
+    },
+  });
+
+  wrap.append(toolbar, viewBox, hint, status);
+
+  /* ---------- viewer ---------- */
+  const viewer = new PdfViewer({
+    container: viewBox,
+    tab,
+    onPageChange: (n) => { pageLabel.textContent = `صفحة ${n} من ${tab.numPages}`; },
+    onZoomChange: (s) => { zoomLabel.textContent = Math.round(s * 100) + '%'; },
+    onPageRendered: (entry) => paintEntry(entry),
+  });
+  await viewer.init();
+  pageLabel.textContent = `صفحة ${tab.currentPage || 1} من ${tab.numPages}`;
+
+  for (const entry of viewer.entries) {
+    const layer = entry.inkLayer;
+    if (!layer) continue;
+    layer.addEventListener('pointerdown', (e) => onDown(entry, e));
+    layer.addEventListener('pointermove', (e) => onMove(entry, e));
+    layer.addEventListener('pointerup', (e) => onUp(entry, e));
+    layer.addEventListener('pointercancel', (e) => onUp(entry, e));
+  }
+  const onKey = (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
+  };
+  window.addEventListener('keydown', onKey);
+
+  /* ---------- history ---------- */
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const syncHist = () => {
+    undoBtn.disabled = hi <= 0;
+    redoBtn.disabled = hi >= hist.length - 1;
+  };
+  function commit() {
+    hist = hist.slice(0, hi + 1);
+    hist.push(clone(items));
+    if (hist.length > 120) hist.shift();
+    hi = hist.length - 1;
+    syncHist();
+    updateStatus();
+  }
+  function undo() {
+    if (hi <= 0) return;
+    hi -= 1; items = clone(hist[hi]); paintAll(); syncHist(); updateStatus();
+  }
+  function redo() {
+    if (hi >= hist.length - 1) return;
+    hi += 1; items = clone(hist[hi]); paintAll(); syncHist(); updateStatus();
+  }
+  function clearAll() {
+    if (!items.length) return toastWarn('مفيش رسم على الصفحات');
+    items = []; commit(); paintAll();
+  }
+
+  /* ---------- tools ---------- */
+  function setTool(id) {
+    tool = id;
+    for (const [tid, btn] of toolBtns) {
+      btn.className = 'btn btn-sm' + (tid === id ? ' btn-primary' : '');
+    }
+    const drawingMode = id !== 'browse';
+    for (const entry of viewer.entries) {
+      const layer = entry.inkLayer;
+      if (!layer) continue;
+      layer.style.pointerEvents = drawingMode ? 'auto' : 'none';
+      layer.style.touchAction = drawingMode ? 'none' : 'auto';
+      layer.style.cursor = drawingMode ? (id === 'text' ? 'text' : 'crosshair') : 'default';
+    }
+    hint.textContent = drawingMode
+      ? 'الرسم شغّال: الصفحة مش هتتسكرول باللمس وأنت داخل أداة. ارجع لـ«تصفح» عشان تسكرول.'
+      : 'وضع التصفح: الصفحة بتتسكرول عادي باللمس. اختار أداة من الشريط عشان ترسم فوق الصفحة.';
+  }
+
+  function stepZoom(d) {
+    viewer.applyZoom(clamp(Math.round((viewer.scale + d) * 100) / 100, 0.25, 4));
+  }
+
+  /* ---------- painting ---------- */
+  function entryFor(page) { return viewer.entries[page - 1]; }
+
+  function paintEntry(entry) {
+    const layer = entry.inkLayer;
+    const vp = entry.viewport;
+    if (!layer || !vp) return;
+    const svgEl = layer.querySelector('svg');
+    if (!svgEl) return;
+    const w = vp.width, h = vp.height;
+    svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svgEl.setAttribute('width', String(w));
+    svgEl.setAttribute('height', String(h));
+    while (svgEl.firstChild) svgEl.removeChild(svgEl.firstChild);
+    for (const it of items) if (it.page === entry.num) svgEl.append(nodeFor(it, vp));
+    if (drawing?.item && drawing.item.page === entry.num) svgEl.append(nodeFor(drawing.item, vp));
+  }
+  function paintAll() {
+    for (const entry of viewer.entries) paintEntry(entry);
+  }
+
+  function rotDeg(vp) { return (Math.atan2(vp.transform[1], vp.transform[0]) * 180) / Math.PI; }
+
+  function nodeFor(it, vp) {
+    const s = viewportScale(vp);
+    const toVp = (p) => pdfToViewport(vp, p.x, p.y);
+    const ang = rotDeg(vp);
+    if (it.type === 'stroke') {
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', smoothPath(it.pts, toVp));
+      p.setAttribute('fill', 'none');
+      p.setAttribute('stroke', it.color);
+      p.setAttribute('stroke-width', String(Math.max(0.4, it.width * s)));
+      p.setAttribute('stroke-linecap', 'round');
+      p.setAttribute('stroke-linejoin', 'round');
+      if (it.tool === 'hl') { p.setAttribute('opacity', '0.35'); p.style.mixBlendMode = 'multiply'; }
+      return p;
+    }
+    if (it.type === 'rect' || it.type === 'drect') {
+      const a = toVp({ x: it.x0, y: it.y0 });
+      const b = toVp({ x: it.x1, y: it.y1 });
+      const r = document.createElementNS(NS, 'rect');
+      r.setAttribute('x', String(Math.min(a.x, b.x)));
+      r.setAttribute('y', String(Math.min(a.y, b.y)));
+      r.setAttribute('width', String(Math.abs(b.x - a.x)));
+      r.setAttribute('height', String(Math.abs(b.y - a.y)));
+      r.setAttribute('fill', 'none');
+      r.setAttribute('stroke', it.color);
+      r.setAttribute('stroke-width', String(Math.max(0.4, it.width * s)));
+      if (it.type === 'drect') r.setAttribute('stroke-dasharray', `${6 * s} ${4 * s}`);
+      return r;
+    }
+    if (it.type === 'ellipse') {
+      const a = toVp({ x: it.x0, y: it.y0 });
+      const b = toVp({ x: it.x1, y: it.y1 });
+      const e = document.createElementNS(NS, 'ellipse');
+      e.setAttribute('cx', String((a.x + b.x) / 2));
+      e.setAttribute('cy', String((a.y + b.y) / 2));
+      e.setAttribute('rx', String(Math.abs(b.x - a.x) / 2));
+      e.setAttribute('ry', String(Math.abs(b.y - a.y) / 2));
+      e.setAttribute('fill', 'none');
+      e.setAttribute('stroke', it.color);
+      e.setAttribute('stroke-width', String(Math.max(0.4, it.width * s)));
+      if (it.dashed) e.setAttribute('stroke-dasharray', `${6 * s} ${4 * s}`);
+      return e;
+    }
+    if (it.type === 'line') {
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', arrowPath(it, toVp));
+      p.setAttribute('fill', 'none');
+      p.setAttribute('stroke', it.color);
+      p.setAttribute('stroke-width', String(Math.max(0.4, it.width * s)));
+      p.setAttribute('stroke-linecap', 'round');
+      p.setAttribute('stroke-linejoin', 'round');
+      return p;
+    }
+    if (it.type === 'text') {
+      const t = document.createElementNS(NS, 'text');
+      const pos = toVp({ x: it.x, y: it.y });
+      t.setAttribute('x', '0');
+      t.setAttribute('y', '0');
+      t.setAttribute('transform', `translate(${pos.x} ${pos.y}) rotate(${ang})`);
+      t.setAttribute('font-size', String(it.size * s));
+      t.setAttribute('font-family', 'Cairo, Tajawal, sans-serif');
+      t.setAttribute('fill', it.color);
+      t.setAttribute('text-anchor', it.rtl ? 'end' : 'start');
+      if (it.rtl) t.setAttribute('direction', 'rtl');
+      t.textContent = it.text;
+      return t;
+    }
+    if (it.type === 'image') {
+      const img = document.createElementNS(NS, 'image');
+      const tl = toVp({ x: it.x, y: it.y + it.h });
+      img.setAttribute('x', '0');
+      img.setAttribute('y', '0');
+      img.setAttribute('width', String(it.w * s));
+      img.setAttribute('height', String(it.h * s));
+      img.setAttribute('transform', `translate(${tl.x} ${tl.y}) rotate(${ang})`);
+      img.setAttribute('href', it.dataUrl);
+      img.setAttribute('preserveAspectRatio', 'none');
+      return img;
+    }
+    if (it.type === 'pin') {
+      const g = document.createElementNS(NS, 'g');
+      const c0 = toVp({ x: it.x, y: it.y });
+      if (ang) g.setAttribute('transform', `rotate(${ang} ${c0.x} ${c0.y})`);
+      const c = c0;
+      const r = PIN_R * s;
+      const num = items.filter((x) => x.type === 'pin' && x.page === it.page && items.indexOf(x) <= items.indexOf(it)).length;
+      const circ = document.createElementNS(NS, 'circle');
+      circ.setAttribute('cx', String(c.x));
+      circ.setAttribute('cy', String(c.y));
+      circ.setAttribute('r', String(r));
+      circ.setAttribute('fill', it.color);
+      circ.setAttribute('stroke', '#fff');
+      circ.setAttribute('stroke-width', String(Math.max(1, 1.4 * s)));
+      g.append(circ);
+      const label = document.createElementNS(NS, 'text');
+      label.setAttribute('x', String(c.x));
+      label.setAttribute('y', String(c.y + 3.5 * s));
+      label.setAttribute('text-anchor', 'middle');
+      label.setAttribute('font-size', String(10 * s));
+      label.setAttribute('font-family', 'Cairo, Tajawal, sans-serif');
+      label.setAttribute('font-weight', '700');
+      label.setAttribute('fill', '#fff');
+      label.textContent = String(num);
+      g.append(label);
+      if (it.text) {
+        const fs = 9 * s;
+        const tw = measure(it.text, fs);
+        const boxW = tw + 8 * s, boxH = fs + 6 * s;
+        let x0 = c.x - r - 6 * s - boxW;
+        if (x0 < 2) x0 = c.x + r + 6 * s;
+        const box = document.createElementNS(NS, 'rect');
+        box.setAttribute('x', String(x0));
+        box.setAttribute('y', String(c.y - boxH / 2));
+        box.setAttribute('width', String(boxW));
+        box.setAttribute('height', String(boxH));
+        box.setAttribute('rx', String(3 * s));
+        box.setAttribute('fill', '#ffffff');
+        box.setAttribute('fill-opacity', '0.92');
+        box.setAttribute('stroke', it.color);
+        box.setAttribute('stroke-width', String(Math.max(0.4, 0.6 * s)));
+        g.append(box);
+        const note = document.createElementNS(NS, 'text');
+        note.setAttribute('x', String(x0 + boxW - 4 * s));
+        note.setAttribute('y', String(c.y + fs * 0.34));
+        note.setAttribute('text-anchor', 'end');
+        note.setAttribute('direction', 'rtl');
+        note.setAttribute('font-size', String(fs));
+        note.setAttribute('font-family', 'Cairo, Tajawal, sans-serif');
+        note.setAttribute('fill', '#111827');
+        note.textContent = it.text;
+        g.append(note);
+      }
+      return g;
+    }
+    return document.createElementNS(NS, 'g');
+  }
+
+  let measureCtx = null;
+  function measure(text, size) {
+    if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+    measureCtx.font = `${size}px Cairo, Tajawal, sans-serif`;
+    return measureCtx.measureText(text).width;
+  }
+
+  /* ---------- pointer ---------- */
+  function ptOf(entry, e) {
+    const rect = entry.inkLayer.getBoundingClientRect();
+    const vp = entry.viewport;
+    const sx = vp.width / (rect.width || 1);
+    const sy = vp.height / (rect.height || 1);
+    return viewportToPdf(vp, (e.clientX - rect.left) * sx, (e.clientY - rect.top) * sy);
+  }
+
+  function onDown(entry, e) {
+    if (tool === 'browse') return;
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    const p = ptOf(entry, e);
+    try { entry.inkLayer.setPointerCapture(e.pointerId); } catch {}
+
+    if (tool === 'eraser') {
+      drawing = { kind: 'erase', page: entry.num, pointerId: e.pointerId, changed: false };
+      eraseAt(entry.num, p);
+      return;
+    }
+    if (tool === 'text') {
+      drawing = null;
+      addText(entry.num, p);
+      return;
+    }
+    if (tool === 'pin') {
+      drawing = null;
+      addPin(entry.num, p);
+      return;
+    }
+    if (tool === 'image') {
+      drawing = null;
+      addImage(entry.num, p);
+      return;
+    }
+    const width = SHAPES.has(tool) ? WEIGHTS.shape[weight] : WEIGHTS[tool][weight];
+    if (tool === 'pen' || tool === 'hl') {
+      drawing = {
+        kind: 'stroke', page: entry.num, pointerId: e.pointerId,
+        item: { type: 'stroke', tool, color, width, page: entry.num, pts: [p] },
+      };
+    } else if (SHAPES.has(tool)) {
+      drawing = {
+        kind: 'shape', page: entry.num, pointerId: e.pointerId,
+        item: { type: tool === 'arrow' ? 'line' : tool, color, width, page: entry.num, x0: p.x, y0: p.y, x1: p.x, y1: p.y },
+      };
+    }
+    paintEntry(entry);
+  }
+
+  function onMove(entry, e) {
+    if (!drawing || drawing.pointerId !== e.pointerId) return;
+    const p = ptOf(entry, e);
+    if (drawing.kind === 'erase') { eraseAt(entry.num, p); return; }
+    const it = drawing.item;
+    if (drawing.kind === 'stroke') {
+      const last = it.pts[it.pts.length - 1];
+      const minStep = 1.1 / viewportScale(entry.viewport);
+      if (Math.hypot(p.x - last.x, p.y - last.y) < minStep) return;
+      it.pts.push(p);
+    } else {
+      it.x1 = p.x; it.y1 = p.y;
+    }
+    paintEntry(entry);
+  }
+
+  function onUp(entry, e) {
+    if (!drawing || (e && drawing.pointerId !== e.pointerId)) return;
+    const d = drawing;
+    drawing = null;
+    if (d.kind === 'erase') { if (d.changed) commit(); paintAll(); return; }
+    if (d.kind === 'stroke') {
+      if (d.item.pts.length < 1) return;
+      items.push(d.item);
+      commit(); paintEntry(entry);
+      return;
+    }
+    if (d.kind === 'shape') {
+      const it = d.item;
+      const far = Math.abs(it.x1 - it.x0) > 4 || Math.abs(it.y1 - it.y0) > 4;
+      if (!far) { paintEntry(entry); return; }
+      items.push(it);
+      commit(); paintEntry(entry);
+    }
+  }
+
+  function eraseAt(page, p) {
+    const hit = itemAt(items, page, p.x, p.y, 6);
+    if (!hit) return;
+    const idx = items.indexOf(hit);
+    if (idx >= 0) {
+      items.splice(idx, 1);
+      if (drawing) drawing.changed = true;
+      paintAll();
+    }
+  }
+
+  async function addText(page, p) {
+    const text = await promptText({ title: 'إضافة نص', label: 'النص', value: '' });
+    if (!text) return;
+    const rtl = AR.test(text);
+    const size = 14;
+    items.push({ type: 'text', page, x: p.x, y: p.y, text, size, color, rtl });
+    commit(); paintAll();
+  }
+
+  async function addImage(page, p) {
+    const [file] = await pickFiles({ accept: 'image/png,image/jpeg', multiple: false });
+    if (!file) return;
+    const dataUrl = await readFileAsDataURL(file);
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = dataUrl; });
+    const maxW = 160;
+    const w = Math.min(img.naturalWidth, maxW);
+    const h = (img.naturalHeight / img.naturalWidth) * w;
+    items.push({
+      type: 'image', page, x: p.x, y: p.y - h, w, h,
+      mime: file.type, dataUrl, bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+    });
+    commit(); paintAll();
+  }
+
+  async function addPin(page, p) {
+    const text = await promptText({ title: 'تعليق على موضع', label: 'نص التعليق', value: '' });
+    if (!text) return;
+    items.push({ type: 'pin', page, x: p.x, y: p.y, text, color });
+    commit(); paintAll();
+  }
+
+  /* ---------- export ---------- */
+  applyBtn.onclick = async () => {
+    if (!items.length) return toastWarn('ارسم أو ضيف حاجة واحدة على الأقل');
+    if (applyBtn.disabled) return;
+    applyBtn.disabled = true;
+    const old = applyBtn.textContent;
+    applyBtn.textContent = 'جاري التثبيت…';
+    try {
+      outBytes = await flattenInk(tab, items, { onProgress: (n, t) => { status.textContent = `صفحة ${n} من ${t}…`; } });
+      const strokes = items.filter((i) => i.type === 'stroke').length;
+      const shapes = items.filter((i) => SHAPES.has(i.type) || i.type === 'line').length;
+      const pins = items.filter((i) => i.type === 'pin').length;
+      const texts = items.filter((i) => i.type === 'text').length;
+      const imgs = items.filter((i) => i.type === 'image').length;
+      status.textContent = `تم التثبيت في ${tab.numPages} صفحة: ${strokes} خط · ${shapes} شكل · ${texts} نص · ${pins} تعليق${imgs ? ` · ${imgs} صورة` : ''}.`;
+      dlBtn.style.display = 'inline-flex';
+      toastOk('تم التثبيت');
+    } catch (e) {
+      toastErr(e?.message || 'فشل التثبيت');
+    } finally {
+      applyBtn.disabled = false;
+      applyBtn.textContent = old;
+    }
+  };
+  dlBtn.onclick = () => {
+    if (!outBytes) return;
+    download(new Blob([outBytes], { type: 'application/pdf' }), (tab.name || 'document').replace(/\.pdf$/i, '') + '-ink.pdf', 'application/pdf');
+  };
+
+  function updateStatus() {
+    const n = items.length;
+    status.textContent = n
+      ? `${n} عنصر على ${new Set(items.map((i) => i.page)).size} صفحة · تراجع ${hi} خطوة متاحة`
+      : 'مفيش رسم لسه.';
+  }
+
+  setTool('browse');
+  syncSwatches();
+  syncHist();
+  updateStatus();
+  paintAll();
+
+  return () => {
+    window.removeEventListener('keydown', onKey);
+    try { viewer.destroy(); } catch {}
+  };
+}
