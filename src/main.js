@@ -71,6 +71,7 @@ const VIEW_LOADERS = {
   annotate: () => import('./views/annotate.js'),
   forms: () => import('./views/forms.js'),
   designer: () => import('./views/designer.js'),
+  analysis: () => import('./views/analysis.js'),
   editor: () => import('./views/editor.js'),
   security: () => import('./views/security.js'),
   print: () => import('./views/print.js'),
