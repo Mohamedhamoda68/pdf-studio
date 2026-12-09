@@ -7,6 +7,8 @@ const PAIRS = [
   ['اإل', 'الإ'],
   ['األ', 'الأ'],
   ['اآل', 'الآ'],
+  // alef maqsura + lam comes back swapped too ("على" -> "عىل", "إلى" -> "إىل")
+  ['ىل', 'لى'],
 ];
 
 export function fixArabicExtraction(text) {
