@@ -8,6 +8,7 @@
 import { h, download } from '../core/util.js';
 import { getTab } from '../core/store.js';
 import { toastOk, toastErr, toastWarn } from '../ui/toast.js';
+import { fixArabicExtraction } from '../pdf/arfix.js';
 
 const TOL = 2.5;
 const IDENT = [1, 0, 0, 1, 0, 0];
@@ -188,7 +189,7 @@ export async function mount(root) {
           }
           out2 += seq[i].str;
         }
-        return out2.replace(/\s+/g, ' ').trim();
+        return fixArabicExtraction(out2.replace(/\s+/g, ' ').trim());
       }));
       // an RTL table reads right to left, so its first column is the rightmost one
       const ordered = isRtlTable ? table.map((r) => r.slice().reverse()) : table;

@@ -3,6 +3,7 @@
 import { h, download } from '../core/util.js';
 import { getTab } from '../core/store.js';
 import { toastOk, toastErr, toastWarn } from '../ui/toast.js';
+import { fixArabicExtraction } from '../pdf/arfix.js';
 
 const MAX_PAGES = 400;
 
@@ -60,7 +61,7 @@ export async function mount(root) {
     for (let i = 1; i <= n; i++) {
       const page = await tab.pdfjsDoc.getPage(i);
       const tc = await page.getTextContent();
-      const lines = itemsToLines(tc.items);
+      const lines = itemsToLines(tc.items).map(fixArabicExtraction);
       const text = lines.join('\n');
       if (/[\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text)) presentationForms++;
       pages.push({ n: i, lines, text });
