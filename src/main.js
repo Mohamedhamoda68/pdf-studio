@@ -69,6 +69,7 @@ const VIEW_LOADERS = {
   convert: () => import('./views/convert.js'),
   compress: () => import('./views/compress.js'),
   annotate: () => import('./views/annotate.js'),
+  forms: () => import('./views/forms.js'),
 };
 
 let currentView = null;

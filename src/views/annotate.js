@@ -34,10 +34,20 @@ export async function applyAnnotations(tab, annotations, { onProgress } = {}) {
         page.drawRectangle({ x: a.x, y: H - a.y - a.h, width: a.w, height: a.h, color: c, opacity: 0.38 });
       } else if (a.type === 'box') {
         page.drawRectangle({ x: a.x, y: H - a.y - a.h, width: a.w, height: a.h, borderColor: c, borderWidth: 1.5 });
-      } else if (a.type === 'note' || a.type === 'stamp') {
-        if (a.type === 'stamp') page.drawRectangle({ x: a.x, y: H - a.y - a.h, width: a.w, height: a.h, borderColor: c, borderWidth: 1.5, color: c, opacity: 0.15 });
-        const size = a.type === 'stamp' ? Math.min(18, Math.max(10, a.h * 0.5)) : 12;
-        drawTextLine(page, font, a.text || '', { x: a.x + a.w - 4, y: H - a.y - size - 3, size, color: { type: 'RGB', red: 0.1, green: 0.1, blue: 0.12 }, align: 'right' });
+      } else if (a.type === 'note') {
+        // A note always gets its own opaque plate, so it stays readable even when
+        // it sits on top of existing text.
+        const size = 12;
+        const pad = 5;
+        const textW = font.widthOfTextAtSize(a.text || '', size);
+        const boxW = Math.max(a.w, textW + pad * 2);
+        const boxH = Math.max(a.h, size + pad * 2);
+        page.drawRectangle({ x: a.x, y: H - a.y - boxH, width: boxW, height: boxH, color: rgb(1, 1, 1), opacity: 0.94, borderColor: c, borderWidth: 1.2 });
+        drawTextLine(page, font, a.text || '', { x: a.x + boxW - pad, y: H - a.y - size - pad + 1, size, color: { type: 'RGB', red: 0.1, green: 0.1, blue: 0.12 }, align: 'right' });
+      } else if (a.type === 'stamp') {
+        page.drawRectangle({ x: a.x, y: H - a.y - a.h, width: a.w, height: a.h, borderColor: c, borderWidth: 1.5, color: c, opacity: 0.18 });
+        const size = Math.min(18, Math.max(10, a.h * 0.5));
+        drawTextLine(page, font, a.text || '', { x: a.x + a.w - 6, y: H - a.y - size - 3, size, color: { type: 'RGB', red: 0.1, green: 0.1, blue: 0.12 }, align: 'right' });
       }
     }
   }
@@ -86,7 +96,8 @@ export async function mount(root) {
       if (a.type === 'highlight') ctx.fillRect(a.x, a.y, a.w, a.h);
       else {
         ctx.strokeRect(a.x, a.y, a.w, a.h);
-        if (a.type === 'stamp') { ctx.globalAlpha = 0.15; ctx.fillRect(a.x, a.y, a.w, a.h); }
+        if (a.type === 'stamp') { ctx.globalAlpha = 0.18; ctx.fillRect(a.x, a.y, a.w, a.h); }
+        if (a.type === 'note') { ctx.globalAlpha = 0.94; ctx.fillStyle = '#ffffff'; ctx.fillRect(a.x, a.y, Math.max(a.w, 60), Math.max(a.h, 22)); ctx.globalAlpha = 1; ctx.strokeStyle = a.color; ctx.strokeRect(a.x, a.y, Math.max(a.w, 60), Math.max(a.h, 22)); ctx.fillStyle = '#111827'; }
         ctx.globalAlpha = 1;
         ctx.fillStyle = '#111827';
         ctx.font = `${a.type === 'stamp' ? Math.min(18, Math.max(10, a.h * 0.5)) : 12}px Cairo, sans-serif`;
