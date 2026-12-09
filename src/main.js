@@ -68,6 +68,7 @@ const VIEW_LOADERS = {
   ocr: () => import('./views/ocr.js'),
   convert: () => import('./views/convert.js'),
   compress: () => import('./views/compress.js'),
+  annotate: () => import('./views/annotate.js'),
 };
 
 let currentView = null;
