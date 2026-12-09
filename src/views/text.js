@@ -20,7 +20,9 @@ function itemsToLines(items) {
   }
   rows.sort((a, b) => b.y - a.y);
   return rows.map((r) => {
-    const items = r.items.sort((a, b) => a.x - b.x);
+    const raw = r.items.map((i) => i.str).join('');
+    const visualOrder = /[\uFB50-\uFDFF\uFE70-\uFEFF]/.test(raw);
+    const items = r.items.sort((a, b) => (visualOrder ? b.x - a.x : a.x - b.x));
     let line = '';
     for (let i = 0; i < items.length; i++) {
       if (i) {
