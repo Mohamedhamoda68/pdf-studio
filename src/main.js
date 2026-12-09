@@ -72,6 +72,7 @@ const VIEW_LOADERS = {
   forms: () => import('./views/forms.js'),
   designer: () => import('./views/designer.js'),
   analysis: () => import('./views/analysis.js'),
+  images: () => import('./views/images.js'),
   editor: () => import('./views/editor.js'),
   security: () => import('./views/security.js'),
   print: () => import('./views/print.js'),
