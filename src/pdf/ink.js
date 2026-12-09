@@ -107,6 +107,16 @@ export function hitItem(it, x, y, pad = 4) {
   }
   if (it.type === 'pin') return Math.hypot(x - it.x, y - it.y) <= PIN_R + pad;
   if (it.type === 'line') return segDist(x, y, it.x0, it.y0, it.x1, it.y1) <= Math.max(4, it.width + pad);
+  if (it.type === 'image') {
+    return x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h;
+  }
+  if (it.type === 'text') {
+    // width is approximated here; the editor measures it exactly for the outline
+    const size = it.size || 14;
+    const w = it.w || String(it.text || '').length * size * 0.55;
+    // y up: baseline at it.y, ascenders above it, descenders slightly below
+    return x >= it.x - 2 && x <= it.x + w + 2 && y >= it.y - size * 0.3 && y <= it.y + size * 0.95;
+  }
   const rc = rectOf(it);
   const inside = x >= rc.x && x <= rc.x + rc.w && y >= rc.y && y <= rc.y + rc.h;
   if (it.type === 'ellipse') {
@@ -166,14 +176,14 @@ export async function flattenInk(tab, items, { onProgress } = {}) {
       } else if (it.type === 'rect' || it.type === 'drect') {
         const rc = rectOf(it);
         page.drawRectangle({
-          x: rc.x, y: H - rc.y - rc.h, width: rc.w, height: rc.h,
+          x: rc.x, y: rc.y, width: rc.w, height: rc.h,
           borderColor: col, borderWidth: it.width,
           borderDashArray: it.type === 'drect' ? [6, 4] : undefined,
         });
       } else if (it.type === 'ellipse') {
         const rc = rectOf(it);
         page.drawEllipse({
-          x: rc.x + rc.w / 2, y: H - rc.y - rc.h / 2,
+          x: rc.x + rc.w / 2, y: rc.y + rc.h / 2,
           xScale: Math.max(1, rc.w / 2), yScale: Math.max(1, rc.h / 2),
           borderColor: col, borderWidth: it.width,
           borderDashArray: it.dashed ? [6, 4] : undefined,
@@ -191,10 +201,10 @@ export async function flattenInk(tab, items, { onProgress } = {}) {
       } else if (it.type === 'image' && it.bytes) {
         const bytes = Uint8Array.from(it.bytes);
         const img = /png/i.test(it.mime) ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
-        page.drawImage(img, { x: it.x, y: H - it.y - it.h, width: it.w, height: it.h });
+        page.drawImage(img, { x: it.x, y: it.y, width: it.w, height: it.h });
       } else if (it.type === 'pin') {
         pinNo += 1;
-        const cy = H - it.y;
+        const cy = it.y;   // item coords are already PDF user space (y up), same as pdf-lib
         page.drawEllipse({
           x: it.x, y: cy, xScale: PIN_R, yScale: PIN_R,
           color: col, borderColor: rgb(1, 1, 1), borderWidth: 1.4,

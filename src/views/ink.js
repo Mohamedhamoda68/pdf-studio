@@ -9,7 +9,7 @@ import { emptyState, ICONS } from '../ui/states.js';
 import { PdfViewer } from '../pdf/viewer.js';
 import {
   PALETTE, WEIGHTS, PIN_R, flattenInk, pdfToViewport, viewportToPdf, viewportScale,
-  smoothPath, arrowPath, itemAt,
+  smoothPath, arrowPath, itemAt, rectOf,
 } from '../pdf/ink.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -19,6 +19,7 @@ const svg = (p, w = 17) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" 
 
 const IC = {
   browse: '<path d="M5 3v10l2.6-2.3L9.6 15l2.3-1-2-4.1H14L5 3Z"/>',
+  select: '<path d="M5 3l14 8-6 1.6L10 19Z"/>',
   pen: '<path d="M4 20l1-4 10-10 3 3L8 19Z"/><path d="M14 5l3 3"/>',
   hl: '<path d="M4 20h5"/><path d="M7 16l7-9 4 3-7 9z"/><path d="M14 5l4 3"/>',
   eraser: '<path d="M7 20h10"/><path d="M5 15l6-6 6 6-4 4H9Z"/>',
@@ -40,6 +41,7 @@ const IC = {
 
 const TOOLS = [
   { id: 'browse', label: 'تصفح', title: 'وضع التصفح: الصفحة بتتسكرول عادي باللمس' },
+  { id: 'select', label: 'تحديد', title: 'تحديد عنصر: اسحبه يتحرك، وامسك الزاوية تكبّره أو تصغّره' },
   { id: 'pen', label: 'قلم', title: 'قلم حر' },
   { id: 'hl', label: 'هايلايتر', title: 'هايلايتر شفاف' },
   { id: 'eraser', label: 'أستيكة', title: 'أستيكة: تمسح الخط كله' },
@@ -81,6 +83,7 @@ export async function mount(root) {
   let hist = [[]];
   let hi = 0;
   let outBytes = null;
+  let sel = null;                 // selected item (cleared whenever items are replaced)
   let drawing = null;             // active gesture
   let liveEl = null;              // svg node being dragged
 
@@ -204,15 +207,15 @@ export async function mount(root) {
   }
   function undo() {
     if (hi <= 0) return;
-    hi -= 1; items = clone(hist[hi]); paintAll(); syncHist(); updateStatus();
+    hi -= 1; items = clone(hist[hi]); sel = null; paintAll(); syncHist(); updateStatus();
   }
   function redo() {
     if (hi >= hist.length - 1) return;
-    hi += 1; items = clone(hist[hi]); paintAll(); syncHist(); updateStatus();
+    hi += 1; items = clone(hist[hi]); sel = null; paintAll(); syncHist(); updateStatus();
   }
   function clearAll() {
     if (!items.length) return toastWarn('مفيش رسم على الصفحات');
-    items = []; commit(); paintAll();
+    items = []; sel = null; commit(); paintAll();
   }
 
   /* ---------- tools ---------- */
@@ -227,11 +230,11 @@ export async function mount(root) {
       if (!layer) continue;
       layer.style.pointerEvents = drawingMode ? 'auto' : 'none';
       layer.style.touchAction = drawingMode ? 'none' : 'auto';
-      layer.style.cursor = drawingMode ? (id === 'text' ? 'text' : 'crosshair') : 'default';
+      layer.style.cursor = !drawingMode ? 'default' : id === 'select' ? 'move' : id === 'text' ? 'text' : 'crosshair';
     }
-    hint.textContent = drawingMode
-      ? 'الرسم شغّال: الصفحة مش هتتسكرول باللمس وأنت داخل أداة. ارجع لـ«تصفح» عشان تسكرول.'
-      : 'وضع التصفح: الصفحة بتتسكرول عادي باللمس. اختار أداة من الشريط عشان ترسم فوق الصفحة.';
+    if (id === 'select') hint.textContent = 'وضع التحديد: دوس على أي عنصر (توقيع، صورة، نص، تعليق) واسحبه. امسك المربع الصغير في الزاوية تكبّره أو تصغّره. التراجع بيرجّع الحركة كلها خطوة واحدة.';
+    else if (drawingMode) hint.textContent = 'الرسم شغّال: الصفحة مش هتتسكرول باللمس وأنت داخل أداة. ارجع لـ«تصفح» عشان تسكرول.';
+    else hint.textContent = 'وضع التصفح: الصفحة بتتسكرول عادي باللمس. اختار أداة من الشريط عشان ترسم أو تحدد عنصر.';
   }
 
   function stepZoom(d) {
@@ -254,6 +257,31 @@ export async function mount(root) {
     while (svgEl.firstChild) svgEl.removeChild(svgEl.firstChild);
     for (const it of items) if (it.page === entry.num) svgEl.append(nodeFor(it, vp));
     if (drawing?.item && drawing.item.page === entry.num) svgEl.append(nodeFor(drawing.item, vp));
+    if (tool === 'select' && sel && sel.page === entry.num) {
+      const h = handleAt(vp, sel);
+      const r = document.createElementNS(NS, 'rect');
+      r.setAttribute('x', String(h.tl.x));
+      r.setAttribute('y', String(h.tl.y));
+      r.setAttribute('width', String(Math.max(2, h.x - h.tl.x)));
+      r.setAttribute('height', String(Math.max(2, h.y - h.tl.y)));
+      r.setAttribute('fill', 'none');
+      r.setAttribute('stroke', '#1d4ed8');
+      r.setAttribute('stroke-width', '1.5');
+      r.setAttribute('stroke-dasharray', '5 4');
+      r.setAttribute('pointer-events', 'none');
+      svgEl.append(r);
+      const hd = document.createElementNS(NS, 'rect');
+      hd.setAttribute('x', String(h.x - 6));
+      hd.setAttribute('y', String(h.y - 6));
+      hd.setAttribute('width', '12');
+      hd.setAttribute('height', '12');
+      hd.setAttribute('rx', '2');
+      hd.setAttribute('fill', '#1d4ed8');
+      hd.setAttribute('stroke', '#fff');
+      hd.setAttribute('stroke-width', '1.5');
+      hd.setAttribute('pointer-events', 'none');
+      svgEl.append(hd);
+    }
   }
   function paintAll() {
     for (const entry of viewer.entries) paintEntry(entry);
@@ -405,6 +433,59 @@ export async function mount(root) {
     return measureCtx.measureText(text).width;
   }
 
+  /* ---------- element geometry and selection (PDF space) ---------- */
+  function boxOf(it) {
+    if (it.type === 'image') return { x: it.x, y: it.y, w: it.w, h: it.h };
+    if (it.type === 'text') {
+      // y up: the baseline is it.y, the glyph body rises above it
+      const w = measure(it.text || '', it.size);
+      return { x: it.x, y: it.y - it.size * 0.3, w, h: it.size * 1.2 };
+    }
+    if (it.type === 'pin') return { x: it.x - PIN_R, y: it.y - PIN_R, w: PIN_R * 2, h: PIN_R * 2 };
+    if (it.type === 'stroke') {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const q of it.pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+      return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
+    }
+    return rectOf(it);
+  }
+  function moveBy(it, dx, dy) {
+    if (it.type === 'stroke') { for (const q of it.pts) { q.x += dx; q.y += dy; } return; }
+    if (it.type === 'pin' || it.type === 'text' || it.type === 'image') { it.x += dx; it.y += dy; return; }
+    it.x0 += dx; it.x1 += dx; it.y0 += dy; it.y1 += dy;
+  }
+  /** bottom-right corner of an item's box, in layer pixels */
+  function handleAt(vp, it) {
+    const b = boxOf(it);
+    const a = pdfToViewport(vp, b.x, b.y + b.h);
+    const c = pdfToViewport(vp, b.x + b.w, b.y);
+    return { x: Math.max(a.x, c.x), y: Math.max(a.y, c.y), box: b, tl: { x: Math.min(a.x, c.x), y: Math.min(a.y, c.y) } };
+  }
+
+  function selectDown(entry, e) {
+    const vp = entry.viewport;
+    const rect = entry.inkLayer.getBoundingClientRect();
+    const lx = (e.clientX - rect.left) * (vp.width / (rect.width || 1));
+    const ly = (e.clientY - rect.top) * (vp.height / (rect.height || 1));
+    const p = ptOf(entry, e);
+    if (sel && sel.page === entry.num) {
+      const h = handleAt(vp, sel);
+      if (Math.hypot(lx - h.x, ly - h.y) <= 16) {
+        drawing = {
+          kind: 'resize', page: entry.num, pointerId: e.pointerId, item: sel, moved: false,
+          ax: h.box.x, ay: h.box.y + h.box.h, startW: Math.max(1, h.box.w),
+          ratio: h.box.h / Math.max(1, h.box.w), startSize: sel.size || 14,
+        };
+        return;
+      }
+    }
+    const hit = itemAt(items, entry.num, p.x, p.y, 6);
+    sel = hit || null;
+    paintAll();
+    if (!hit) return;
+    drawing = { kind: 'move', page: entry.num, pointerId: e.pointerId, item: hit, last: p, moved: false };
+  }
+
   /* ---------- pointer ---------- */
   function ptOf(entry, e) {
     const rect = entry.inkLayer.getBoundingClientRect();
@@ -420,6 +501,8 @@ export async function mount(root) {
     e.preventDefault();
     const p = ptOf(entry, e);
     try { entry.inkLayer.setPointerCapture(e.pointerId); } catch {}
+
+    if (tool === 'select') { selectDown(entry, e); return; }
 
     if (tool === 'eraser') {
       drawing = { kind: 'erase', page: entry.num, pointerId: e.pointerId, changed: false };
@@ -465,6 +548,32 @@ export async function mount(root) {
     if (!drawing || drawing.pointerId !== e.pointerId) return;
     const p = ptOf(entry, e);
     if (drawing.kind === 'erase') { eraseAt(entry.num, p); return; }
+    if (drawing.kind === 'move') {
+      const dx = p.x - drawing.last.x, dy = p.y - drawing.last.y;
+      if (Math.abs(dx) + Math.abs(dy) < 0.01) return;
+      moveBy(drawing.item, dx, dy);
+      drawing.last = p;
+      drawing.moved = true;
+      paintAll();
+      return;
+    }
+    if (drawing.kind === 'resize') {
+      const it = drawing.item;
+      const k = (p.x - drawing.ax) / drawing.startW;
+      if (it.type === 'image') {
+        const w = clamp(drawing.startW * k, 16, 2000);
+        it.w = w;
+        it.h = w * drawing.ratio;
+        it.y = drawing.ay - it.h;
+      } else if (it.type === 'text') {
+        it.size = clamp(drawing.startSize * k, 6, 120);
+      } else {
+        return;   // resizing is offered for images and text; strokes/shapes only move
+      }
+      drawing.moved = true;
+      paintAll();
+      return;
+    }
     const it = drawing.item;
     if (drawing.kind === 'stroke') {
       const last = it.pts[it.pts.length - 1];
@@ -482,6 +591,7 @@ export async function mount(root) {
     const d = drawing;
     drawing = null;
     if (d.kind === 'erase') { if (d.changed) commit(); paintAll(); return; }
+    if (d.kind === 'move' || d.kind === 'resize') { if (d.moved) commit(); paintAll(); return; }
     if (d.kind === 'stroke') {
       if (d.item.pts.length < 1) return;
       items.push(d.item);
