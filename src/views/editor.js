@@ -153,6 +153,25 @@ export async function applyElements(tab, elements, { onProgress } = {}) {
   const { drawTextLine } = await import('../pdf/arabicpdf.js');
   const doc = await PDFDocument.load(tab.bytes.slice(0));
   doc.registerFontkit(fk.default || fk);
+  // (ب) remove the original drawing commands for the replaced text, so the old
+  // text is gone from the content stream instead of only hidden under a plate.
+  const { stripTextOnPage } = await import('../pdf/csedit.js');
+  const strip = { removed: 0, pages: 0, failed: 0 };
+  {
+    const pages0 = doc.getPages();
+    for (const el of elements.filter((e) => e.type === 'replace')) {
+      const pg = pages0[el.page - 1];
+      if (!pg) continue;
+      const H0 = pg.getHeight();
+      const r = { x: el.x / SCALE, y: H0 - (el.y + el.h) / SCALE, w: el.w / SCALE, h: el.h / SCALE };
+      try {
+        const res = await stripTextOnPage(doc, el.page - 1, r);
+        strip.removed += res.removed;
+        if (res.removed) strip.pages += 1;
+        if (!res.replaced) strip.failed += 1;
+      } catch (e) { strip.failed += 1; }
+    }
+  }
   const raw = await (await fetch(new URL('assets/fonts/pdf/Cairo-Regular.ttf', location.href))).arrayBuffer();
   const font = await doc.embedFont(raw, { subset: false });
   const pages = doc.getPages();
@@ -177,7 +196,8 @@ export async function applyElements(tab, elements, { onProgress } = {}) {
       }
     }
   }
-  return doc.save();
+  const bytes = await doc.save();
+  return { bytes, strip };
 }
 
 export async function mount(root) {
@@ -390,8 +410,12 @@ export async function mount(root) {
     const old = applyBtn.textContent;
     applyBtn.textContent = 'جاري التثبيت…';
     try {
-      outBytes = await applyElements(tab, elements, { onProgress: (n, t) => { status.textContent = `صفحة ${n} من ${t}…`; } });
-      status.textContent = `تم تثبيت ${elements.length} عنصر.`;
+      const res = await applyElements(tab, elements, { onProgress: (n, t) => { status.textContent = `صفحة ${n} من ${t}…`; } });
+      outBytes = res.bytes;
+      const st = res.strip || { removed: 0, failed: 0 };
+      status.textContent = `تم تثبيت ${elements.length} عنصر · اتمسح ${st.removed} أمر رسم للنص القديم من محتوى الصفحة` +
+        (st.failed ? ` · ${st.failed} عنصر النص القديم بتاعه لسه تحت البلاطة (مش لاقيه في content stream)` : '');
+      if (st.failed && !st.removed) toastWarn('النص القديم لسه جوّه الملف تحت البلاطة — مش قادر أوصله من content stream');
       dlBtn.style.display = 'inline-flex';
       toastOk('تم التثبيت');
     } catch (e) { toastErr(e?.message || 'فشل التثبيت'); } finally {
