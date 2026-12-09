@@ -3,6 +3,8 @@ import * as db from '../core/db.js';
 import { toastOk, toastErr, toastWarn } from '../ui/toast.js';
 import { createProject, addPage, elements, pageSize, SIZE_NAMES, MM } from '../pdf/design.js';
 import { TEMPLATES, drawTemplate } from '../pdf/templates.js';
+import { openModal } from '../ui/dialog.js';
+import { ICONS, icon } from '../ui/states.js';
 
 const Konva = window.Konva;
 const HISTORY_LIMIT = 60;
@@ -186,7 +188,7 @@ export async function mount(root) {
       h('button', { class: 'icon-btn', title: 'تصغير', html: '−', onclick: () => { fit = Math.max(0.2, fit / 1.15); layoutStage(); } }),
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn btn-sm', text: 'حفظ المشروع', onclick: saveProject }),
-      h('button', { class: 'btn btn-sm btn-primary', text: 'تصدير PDF', onclick: exportPdf }),
+      h('button', { class: 'btn btn-sm btn-primary', text: 'تصدير PDF', onclick: exportDialog }),
     );
   }
 
@@ -444,7 +446,7 @@ export async function mount(root) {
     return canvas;
   }
 
-  async function exportPdf() {
+  async function exportPdfImages() {
     try {
       const { PDFDocument } = await import('../pdf/ops.js');
       const pdf = await PDFDocument.create();
@@ -463,6 +465,33 @@ export async function mount(root) {
       const bytes = await pdf.save();
       download(new Blob([bytes], { type: 'application/pdf' }), (project.name || 'document') + '.pdf');
       toastOk('تم تصدير ' + project.pages.length + ' صفحة بدقة ' + dpi + ' DPI');
+    } catch (e) { console.error(e); toastErr('تعذر التصدير: ' + (e?.message || e)); }
+  }
+
+  function exportDialog() {
+    openModal({
+      title: 'تصدير PDF',
+      body: h('div', {}, [
+        h('p', { class: 'small muted', text: 'نوعان من التصدير، والفرق بينهما في النص لا في الشكل:' }),
+        h('ul', { class: 'tool-facts', style: { marginTop: '10px' } }, [
+          h('li', {}, [h('span', { class: 'tf-ico', html: icon(ICONS.check, 16) }), h('span', { text: 'PDF نصي: نص عربي حقيقي بخط مضمّن (Cairo أو Tajawal)، قابل للتحديد والبحث، وحجمه أصغر.' })]),
+          h('li', { class: 'off' }, [h('span', { class: 'tf-ico', html: icon(ICONS.dot, 16) }), h('span', { text: 'PDF صور: مطابق لما تراه على الشاشة بالضبط، لكن النص داخله صورة غير قابلة للتحديد.' })]),
+        ]),
+      ]),
+      actions: [
+        { label: 'إلغاء', kind: 'btn-ghost' },
+        { label: 'PDF صور', onClick: exportPdfImages },
+        { label: 'PDF نصي', kind: 'btn-primary', onClick: exportPdfText },
+      ],
+    });
+  }
+
+  async function exportPdfText() {
+    try {
+      const { exportProjectPdf } = await import('../pdf/exportpdf.js');
+      const bytes = await exportProjectPdf(project);
+      download(new Blob([bytes], { type: 'application/pdf' }), (project.name || 'document') + '.pdf');
+      toastOk('تم تصدير PDF نصي بخط عربي مضمّن');
     } catch (e) { console.error(e); toastErr('تعذر التصدير: ' + (e?.message || e)); }
   }
 
