@@ -141,10 +141,9 @@ async function textUnder(page, rect) {
     hits.sort((a, b) => a.x - b.x);
     const joined = hits.map((h) => h.str);
     const text = AR.test(joined.join('')) ? joined.reverse().join(' ') : joined.join(' ');
-    window.__lastTextUnder = { n: hits.length, text, fh: hits.reduce((a, b) => Math.max(a, b.fh), 0) };
     const fh = hits.reduce((a, b) => Math.max(a, b.fh), 0);
     return { text, fontH: fh };
-  } catch (e) { window.__lastTextUnderErr = String(e && e.message || e); return null; }
+  } catch { return null; }
 }
 
 export async function applyElements(tab, elements, { onProgress } = {}) {
