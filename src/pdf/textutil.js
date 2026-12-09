@@ -55,7 +55,31 @@ export function wordsToLogical(words) {
     .trim();
 }
 
+// A space inside an Arabic word is a PDF.js artefact: the letter before it is
+// still in a joining form (initial/medial), which means it expects the next
+// letter to continue the same word. Drop those spaces, keep real word breaks.
+const FOUR_FORM_STARTS = [0xFE89, 0xFE8F, 0xFE95, 0xFE99, 0xFE9D, 0xFEA1, 0xFEA5, 0xFEB1, 0xFEB5,
+  0xFEB9, 0xFEBD, 0xFEC1, 0xFEC5, 0xFEC9, 0xFECD, 0xFED1, 0xFED5, 0xFED9, 0xFEDD, 0xFEE1, 0xFEE5,
+  0xFEE9, 0xFEF1];
+function joinsForward(cp) {
+  for (const b of FOUR_FORM_STARTS) if (cp === b + 2 || cp === b + 3) return true;
+  return false;
+}
+export function dropJoiningSpaces(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === ' ' && i > 0) {
+      const cp = s.codePointAt(i - 1);
+      if (joinsForward(cp)) continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
 export function lineText(items) {
+
   // 1) rebuild the line's visual character stream, inserting a space only where
   //    PDF.js left a real horizontal gap between items.
   let vis = '';
@@ -83,6 +107,7 @@ export function lineText(items) {
       i = j;
     } else { out += chars[i]; i += 1; }
   }
+  out = dropJoiningSpaces(out);
   return out.normalize('NFKC').replace(/\s+/g, ' ').trim();
 }
 

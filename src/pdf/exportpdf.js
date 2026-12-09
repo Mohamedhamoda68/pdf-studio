@@ -3,6 +3,8 @@
 import { PDFDocument, rgb } from '../../vendor/pdf-lib/pdf-lib.esm.min.js';
 import * as fk from '../../vendor/pdf-lib/fontkit.es.min.js';
 import { drawTextLine } from './arabicpdf.js';
+import { createPdfCtx } from './canvastopdf.js';
+import { drawTemplate } from './templates.js';
 
 const fontkit = fk.default || fk;
 
@@ -53,6 +55,11 @@ export async function exportProjectPdf(project, { onProgress = null } = {}) {
     return fontCache.get(key);
   };
   const imageCache = new Map();
+  const templateFonts = { 400: await getFont('Cairo', 400), 700: await getFont('Cairo', 700) };
+  const fontForTemplate = (fontSpec) => {
+    const weight = Number((String(fontSpec).match(/^\s*(\d{3})/) || [])[1] || 400);
+    return weight >= 600 ? templateFonts[700] : templateFonts[400];
+  };
 
   let pageIndex = 0;
   for (const page of project.pages) {
@@ -62,6 +69,9 @@ export async function exportProjectPdf(project, { onProgress = null } = {}) {
     const H = page.height;
     const bg = page.background?.color || '#ffffff';
     p.drawRectangle({ x: 0, y: 0, width: page.width, height: H, color: col(bg, [1, 1, 1]) });
+    if (page.template && page.template.id && page.template.id !== 'blank') {
+      try { drawTemplate(createPdfCtx(p, H, fontForTemplate), page.template, page); } catch (e) { console.warn('template skipped', e); }
+    }
 
     for (const el of page.elements || []) {
       const x = el.x || 0;
