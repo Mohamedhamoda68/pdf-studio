@@ -71,11 +71,47 @@ function findTextRect(ctx, x, y, bg) {
   while (right < W - 2 && miss <= gap) { if (colInk(right + 1, top, bot + 1)) { right++; miss = 0; } else { right++; miss++; } }
   right -= miss;
   if (right - left < 2) return null;
+  // the real ink extent of the whole run, not just the column that was clicked
+  const rowInk = (ry) => {
+    const d = ctx.getImageData(left, ry, right - left + 1, 1).data;
+    for (let i = 0; i < d.length; i += 4) if (inkAt(d, i, bg, 34)) return true;
+    return false;
+  };
+  let t2 = top, b2 = bot;
+  while (t2 > 0 && rowInk(t2 - 1)) t2--;
+  while (b2 < H - 1 && rowInk(b2 + 1)) b2++;
   // pad the plate so the original glyphs cannot peek out above or below it
-  const padY = Math.round((bot - top) * 0.28);
-  const base = bot - (bot - top) * 0.08;
-  const y0 = top - padY;
-  return { x: left - 2, y: y0, w: right - left + 5, h: bot - top + padY * 2, base };
+  const padY = Math.round((b2 - t2) * 0.22);
+  const base = b2 - (b2 - t2) * 0.1;
+  const y0 = t2 - padY;
+  return { x: left - 2, y: y0, w: right - left + 5, h: b2 - t2 + padY * 2, base };
+}
+
+/* The colour right around the line, not the colour of the whole page. */
+function localBg(ctx, rect) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  const x0 = Math.max(0, Math.round(rect.x)), x1 = Math.min(W, Math.round(rect.x + rect.w));
+  const bands = [];
+  const up = Math.round(rect.y - 3), dn = Math.round(rect.y + rect.h + 2);
+  for (const y of [up, dn]) if (y > 0 && y < H - 1 && x1 > x0) bands.push([x0, y, x1 - x0]);
+  if (!bands.length) return null;
+  const counts = new Map();
+  for (const [x, y, w] of bands) {
+    const d = ctx.getImageData(x, y, Math.max(1, w), 1).data;
+    for (let i = 0; i < d.length; i += 4) {
+      const k = d[i] + ',' + d[i + 1] + ',' + d[i + 2];
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+  }
+  let best = null, n = -1;
+  for (const [k, v] of counts) if (v > n) { n = v; best = k; }
+  return best ? `rgb(${best})` : null;
+}
+
+function measureText(text, size) {
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `${size}px Cairo, Tajawal, sans-serif`;
+  return ctx.measureText(text).width;
 }
 
 /* Shrink the new text so it never spills outside the plate it replaces. */
@@ -267,11 +303,30 @@ export async function mount(root) {
       const text = await promptText({ title: 'تعديل نص موجود', label: 'النص الجديد (المكان والحجم محفوظين)', value: found?.text || '' });
       if (text == null) return;
       const rtl = AR.test(text);
+      // keep the original font size: the plate grows with the new text up to the
+      // page content edge, and only then is the text shrunk (with a warning).
+      const base = found?.fontH || rect.h * 0.7;
+      const need = measureText(text, base) + 6;
+      const r = { x: rect.x, y: rect.y, w: rect.w, h: rect.h, base: rect.base };
+      if (need > r.w) {
+        if (rtl) {
+          const room = Math.max(0, r.x - 24);
+          const grow = Math.min(need - r.w, room);
+          r.x -= grow; r.w += grow;
+        } else {
+          const room = Math.max(0, canvas.width - (r.x + r.w) - 24);
+          const grow = Math.min(need - r.w, room);
+          r.w += grow;
+        }
+      }
+      let size = base, shrunk = false;
+      if (need > r.w) { size = Math.max(6, base * (r.w - 6) / (need - 6)); shrunk = true; }
+      const lbg = localBg(canvas.getContext('2d'), r) || bg.css;
       elements.push({
-        page: pageNum, type: 'replace', x: rect.x, y: rect.y, w: rect.w, h: rect.h, bo: rect.base - rect.y,
-        text, size: fitSize(text, found?.fontH || rect.h * 0.7, rect.w - 4), color: COLORS[0], bg: bg.css,
-        rtl, align: rtl ? 'right' : 'left',
+        page: pageNum, type: 'replace', x: r.x, y: r.y, w: r.w, h: r.h, bo: r.base - r.y,
+        text, size, color: COLORS[0], bg: lbg, rtl, align: rtl ? 'right' : 'left',
       });
+      if (shrunk) toastWarn('النص أطول من السطر الأصلي فوصل لحافة المحتوى واتصغّر');
       drawAll();
       updateList();
       return;
