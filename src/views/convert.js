@@ -209,10 +209,23 @@ export async function mount(root) {
   ]));
   root.append(wrap);
 
+  const ARROW = '<svg viewBox="0 0 24 24" width="16" height="16" style="flex:0 0 auto"><path d="M4 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  // Mixed Arabic/Latin headings reorder under bidi, so the two formats are drawn
+  // as source -> target in a fixed LTR row with a real arrow.
+  const titleNode = (title) => {
+    if (Array.isArray(title)) {
+      return h('h3', { dir: 'ltr', style: { margin: '0', display: 'flex', gap: '8px', alignItems: 'center', flexDirection: 'row' } }, [
+        h('span', { text: title[0] }),
+        h('span', { style: { display: 'inline-flex', color: 'var(--accent, #2563eb)' }, html: ARROW }),
+        h('span', { text: title[1] }),
+      ]);
+    }
+    return h('h3', { style: { margin: '0' }, text: title });
+  };
   const card = (iconPath, title, body, children) => h('div', { class: 'card', style: { marginBottom: '16px' } }, [
     h('div', { class: 'row', style: { gap: '10px', alignItems: 'center' } }, [
       h('span', { style: { display: 'inline-flex', width: '20px', height: '20px', color: 'var(--accent, #2563eb)' }, html: icon(iconPath, 20) }),
-      h('h3', { style: { margin: '0' }, text: title }),
+      titleNode(title),
     ]),
     h('p', { class: 'small muted', style: { margin: '6px 0 12px' }, text: body }),
     ...children,
@@ -241,7 +254,7 @@ export async function mount(root) {
     download(new Blob([bytes], { type: 'application/pdf' }), 'images.pdf', 'application/pdf');
     toastOk(`تم تحويل ${imgFiles.length} صورة إلى PDF`);
   });
-  wrap.append(card(ICONS.image, 'صور إلى PDF', 'اجمع عدة صور (PNG/JPG/WebP) في ملف PDF واحد، كل صورة في صفحة.', [
+  wrap.append(card(ICONS.image, ['صور', 'PDF'], 'اجمع عدة صور (PNG/JPG/WebP) في ملف PDF واحد، كل صورة في صفحة.', [
     h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, [
       h('button', { class: 'btn btn-sm', text: 'اختيار صور', onclick: async () => {
         imgFiles = await pickFiles({ accept: 'image/*', multiple: true });
@@ -271,7 +284,7 @@ export async function mount(root) {
     download(blob, 'pages.zip', 'application/zip');
     toastOk(`تم تصدير ${tab.numPages} صفحة كصور`);
   });
-  wrap.append(card(ICONS.image, 'PDF إلى صور', 'صدّر كل صفحة كصورة بدقة تختارها، داخل ملف ZIP واحد.', [
+  wrap.append(card(ICONS.image, ['PDF', 'صور'], 'صدّر كل صفحة كصورة بدقة تختارها، داخل ملف ZIP واحد.', [
     h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, [dpiSel, fmtSel, zipBtn]),
     h('div', { class: 'small muted', text: tab ? `المستند المفتوح: ${tab.name} (${tab.numPages} صفحة)` : 'مفيش مستند مفتوح' }),
   ]));
@@ -286,7 +299,7 @@ export async function mount(root) {
     download(new Blob([bytes], { type: 'application/pdf' }), docxFile.name.replace(/\.docx$/i, '') + '.pdf', 'application/pdf');
     toastOk(warnings ? `تم التحويل (${warnings} تحذير من المستند)` : 'تم التحويل إلى PDF');
   });
-  wrap.append(card(ICONS.type, 'Word إلى PDF', 'ملف .docx يتحول إلى PDF بنص عربي حقيقي (خط Cairo مضمّن) قابل للبحث والنسخ، مع العناوين والقوائم.', [
+  wrap.append(card(ICONS.type, ['Word', 'PDF'], 'ملف .docx يتحول إلى PDF بنص عربي حقيقي (خط Cairo مضمّن) قابل للبحث والنسخ، مع العناوين والقوائم.', [
     h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, [
       h('button', { class: 'btn btn-sm', text: 'اختيار ملف Word', onclick: async () => {
         const f = await pickFiles({ accept: '.docx', multiple: false });
@@ -306,7 +319,7 @@ export async function mount(root) {
     download(blob, (tab.name || 'document').replace(/\.pdf$/i, '') + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     toastOk('تم إنشاء ملف Word');
   });
-  wrap.append(card(ICONS.type, 'PDF إلى Word', 'نص المستند يتحول إلى ملف .docx بفقرات عربية من اليمين لليسار. التنسيق والصور مش منقولة.', [
+  wrap.append(card(ICONS.type, ['PDF', 'Word'], 'نص المستند يتحول إلى ملف .docx بفقرات عربية من اليمين لليسار. التنسيق والصور مش منقولة.', [
     h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, [toWordBtn]),
     h('div', { class: 'small muted', text: 'النص فقط، بدون صور أو جداول محفوظة كجداول.' }),
   ]));
