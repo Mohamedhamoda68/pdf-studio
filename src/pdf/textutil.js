@@ -79,21 +79,45 @@ export function dropJoiningSpaces(s) {
 }
 
 export function lineText(items) {
+  // Two shapes of Arabic PDF exist in the wild:
+  //  - glyph-per-form (presentation forms, stored in visual order): old tools and
+  //    our own fontkit export. The run must be reversed back to logical order.
+  //  - base letters stored in logical order: LibreOffice, Word, most modern tools.
+  //    Reversing those would mirror the sentence, so direction is decided per line.
+  const list = items.filter((it) => it && it.str);
+  let forms = 0;
+  let base = 0;
+  for (const it of list) {
+    for (const ch of it.str) {
+      const cp = ch.codePointAt(0);
+      if (cp >= 0xfe70 && cp <= 0xfefc) forms++;
+      else if (cp >= 0x0621 && cp <= 0x064a) base++;
+    }
+  }
+  const visualOrder = forms > base;
 
-  // 1) rebuild the line's visual character stream, inserting a space only where
-  //    PDF.js left a real horizontal gap between items.
+  // Right-to-left visual order reads left to right on the page; logical order
+  // starts at the right margin. Sorting the items the matching way keeps both
+  // shapes in reading order without reversing characters twice.
+  // Visual order: sort left to right and reverse afterwards. Logical order: keep
+  // the content-stream order, which already reads right to left.
+  const ordered = list;
+
   let vis = '';
   let prevEnd = null;
-  for (const it of items) {
+  for (const it of ordered) {
     const str = it.str;
-    if (!str) continue;
     const h = it.height || 10;
-    if (prevEnd !== null && it.x - prevEnd > h * 0.22 && !/\s$/.test(vis) && !/^\s/.test(str)) vis += ' ';
+    const gap = visualOrder ? it.x - prevEnd : prevEnd - it.x;
+    if (prevEnd !== null && gap > h * 0.22 && !/\s$/.test(vis) && !/^\s/.test(str)) vis += ' ';
     vis += str;
     prevEnd = it.x + (it.width || 0);
   }
-  // 2) visual -> logical: reverse each maximal right-to-left run, leave Latin
-  //    and digits in place, then fold presentation forms to base letters.
+  if (!visualOrder) {
+    return dropJoiningSpaces(vis).normalize('NFKC').replace(/\s+/g, ' ').trim();
+  }
+  // visual -> logical: reverse each maximal right-to-left run, leave Latin
+  // and digits in place, then fold presentation forms to base letters.
   const chars = Array.from(vis);
   let out = '';
   let i = 0;
