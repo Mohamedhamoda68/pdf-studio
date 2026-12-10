@@ -93,10 +93,6 @@ export async function getSetting(key, fallback = null) {
 }
 export async function setSetting(key, value) { return db.put('settings', { key, value }); }
 
-/* ---- chats ---- */
-export async function saveChat(chat) { chat.updatedAt = Date.now(); await db.put('chats', chat); return chat; }
-export async function listChats(docKey) { const all = await db.all('chats'); return docKey ? all.filter(c => c.docKey === docKey) : all; }
-export async function deleteChat(id) { return db.del('chats', id); }
 
 export async function storageEstimate() {
   if (!navigator.storage?.estimate) return null;

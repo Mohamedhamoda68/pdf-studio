@@ -8,8 +8,9 @@ import { promptText, openModal } from '../ui/dialog.js';
 import { emptyState, ICONS } from '../ui/states.js';
 import { PdfViewer } from '../pdf/viewer.js';
 import {
-  PALETTE, WEIGHTS, PIN_R, flattenInk, pdfToViewport, viewportToPdf, viewportScale,
-  smoothPath, arrowPath, itemAt, rectOf,
+  PALETTE, HL_PALETTE, NEON_PALETTE, WEIGHTS, NEON_PASSES, NEON_CORE_MIX, PIN_R, flattenInk,
+  pdfToViewport, viewportToPdf, viewportScale, smoothPath, arrowPath, brushRibbon, itemAt, rectOf,
+  hexToRgb, lighten,
 } from '../pdf/ink.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -29,6 +30,8 @@ const IC = {
   ellipse: '<ellipse cx="12" cy="12" rx="8" ry="6"/>',
   text: '<path d="M5 6h14M12 6v12"/>',
   pin: '<path d="M12 21s6-5.5 6-10a6 6 0 1 0-12 0c0 4.5 6 10 6 10Z"/><circle cx="12" cy="11" r="2"/>',
+  brush: '<path d="M7 20c-2-1.6-.6-3.6.8-4.8 1.6-1.4 3.4-.9 4.3.6.9 1.5.3 3.2-1.2 4.2-1.5 1-3 .8-3.9 0Z"/><path d="M11.6 14.6 20 4.4"/>',
+  neon: '<path d="M12 3v3.2M12 17.8V21M4.6 12H3M21 12h-1.6M6.6 6.6 5.5 5.5M18.5 18.5l-1.1-1.1M6.6 17.4 5.5 18.5M18.5 5.5l-1.1 1.1"/><circle cx="12" cy="12" r="3.4"/>',
   sign: '<path d="M4 18c3-1 4-9 6-9s1 7 3 7 2-5 4-5 2 4 3 4"/><path d="M3 21h18"/>',
   image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
   undo: '<path d="M9 8H5V4"/><path d="M5 8a8 8 0 1 1 1 9"/>',
@@ -42,8 +45,10 @@ const IC = {
 const TOOLS = [
   { id: 'browse', label: 'تصفح', title: 'وضع التصفح: الصفحة بتتسكرول عادي باللمس' },
   { id: 'select', label: 'تحديد', title: 'تحديد عنصر: اسحبه يتحرك، وامسك الزاوية تكبّره أو تصغّره' },
-  { id: 'pen', label: 'قلم', title: 'قلم حر' },
-  { id: 'hl', label: 'هايلايتر', title: 'هايلايتر شفاف' },
+  { id: 'pen', label: 'قلم', title: 'قلم رسم بخط ثابت: رفيع أو متوسط أو عريض' },
+  { id: 'brush', label: 'فرشاة', title: 'فرشاة: السُمك بيتغيّر مع سرعة اليد، وحدودها ناعمة' },
+  { id: 'hl', label: 'هايلايتر', title: 'هايلايتر شفاف فوق النص: عائلة ألوان تحديد' },
+  { id: 'neon', label: 'نور', title: 'قلم نور: خط بإضاءة حواليه' },
   { id: 'eraser', label: 'أستيكة', title: 'أستيكة: تمسح الخط كله' },
   { id: 'drect', label: 'متقطع', title: 'مستطيل متقطع' },
   { id: 'rect', label: 'مستطيل', title: 'مستطيل' },
@@ -110,18 +115,26 @@ export async function mount(root) {
   const redoBtn = h('button', { class: 'btn btn-sm ink-tool', title: 'إعادة (Ctrl+Shift+Z)', html: `${svg(IC.redo)}<span>إعادة</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => redo() });
 
   const swatches = h('div', { class: 'row', style: { gap: '5px', alignItems: 'center' } });
-  for (const c of PALETTE) {
-    const b = h('button', {
-      title: c,
-      style: { width: '22px', height: '22px', borderRadius: '50%', background: c, border: '2px solid transparent', boxShadow: '0 0 0 1px rgba(15,23,42,.18)', cursor: 'pointer' },
-      onclick: () => { color = c; syncSwatches(); },
-    });
-    b.dataset.color = c;
-    swatches.append(b);
-  }
   const syncSwatches = () => {
     for (const b of swatches.children) b.style.borderColor = b.dataset.color === color ? 'var(--accent)' : 'transparent';
   };
+  const paletteFor = (id) => (id === 'hl' ? HL_PALETTE : id === 'neon' ? NEON_PALETTE : PALETTE);
+  function buildSwatches(id) {
+    const list = paletteFor(id);
+    if (!list.includes(color)) color = list[0];
+    swatches.innerHTML = '';
+    for (const c of list) {
+      const b = h('button', {
+        title: c,
+        style: { width: '22px', height: '22px', borderRadius: '50%', background: c, border: '2px solid transparent', boxShadow: '0 0 0 1px rgba(15,23,42,.18)', cursor: 'pointer' },
+        onclick: () => { color = c; syncSwatches(); },
+      });
+      b.dataset.color = c;
+      swatches.append(b);
+    }
+    syncSwatches();
+  }
+  buildSwatches('pen');
 
   const weightSel = h('select', { class: 'input input-sm', style: { maxWidth: '120px' } }, [
     h('option', { value: '0', text: 'رفيع' }),
@@ -129,6 +142,16 @@ export async function mount(root) {
     h('option', { value: '2', text: 'عريض' }),
   ]);
   weightSel.onchange = () => { weight = Number(weightSel.value); };
+  const WEIGHT_LABELS = {
+    pen: ['رفيع', 'متوسط', 'عريض'],
+    brush: ['فرشاة صغيرة', 'فرشاة متوسطة', 'فرشاة كبيرة'],
+    neon: ['نور رفيع', 'نور متوسط', 'نور عريض'],
+    hl: ['تحديد رفيع', 'تحديد متوسط', 'تحديد عريض'],
+  };
+  const syncWeightLabels = (id) => {
+    const list = WEIGHT_LABELS[id] || ['رفيع', 'متوسط', 'عريض'];
+    [...weightSel.options].forEach((o, i) => { o.textContent = list[i]; });
+  };
 
   const clearBtn = h('button', { class: 'btn btn-sm btn-ghost ink-tool', title: 'مسح كل الرسم (ينفع تراجع)', html: `${svg(IC.trash)}<span>مسح الكل</span>`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' }, onclick: () => clearAll() });
 
@@ -221,6 +244,8 @@ export async function mount(root) {
   /* ---------- tools ---------- */
   function setTool(id) {
     tool = id;
+    buildSwatches(id);
+    syncWeightLabels(id);
     for (const [tid, btn] of toolBtns) {
       btn.className = 'btn btn-sm ink-tool' + (tid === id ? ' btn-primary' : '');
     }
@@ -232,7 +257,10 @@ export async function mount(root) {
       layer.style.touchAction = drawingMode ? 'none' : 'auto';
       layer.style.cursor = !drawingMode ? 'default' : id === 'select' ? 'move' : id === 'text' ? 'text' : 'crosshair';
     }
-    if (id === 'select') hint.textContent = 'وضع التحديد: دوس على أي عنصر (توقيع، صورة، نص، تعليق) واسحبه. امسك المربع الصغير في الزاوية تكبّره أو تصغّره. التراجع بيرجّع الحركة كلها خطوة واحدة.';
+    if (id === 'brush') hint.textContent = 'الفرشاة: ارسم بسرعة الخط بيرقّ، وببطء بيتخن، والحدود ناعمة. السُمك من قايمة الحجم.';
+    else if (id === 'neon') hint.textContent = 'قلم النور: الخط بيتطلع بإضاءة حواليه، وفي الـPDF بيتصدّر بنفس الإضاءة.';
+    else if (id === 'hl') hint.textContent = 'الهايلايتر: ألوان تحديد شفافة بتتطبع فوق النص وبتتصدّر بنفس الشفافية.';
+    else if (id === 'select') hint.textContent = 'وضع التحديد: دوس على أي عنصر (توقيع، صورة، نص، تعليق) واسحبه. امسك المربع الصغير في الزاوية تكبّره أو تصغّره. التراجع بيرجّع الحركة كلها خطوة واحدة.';
     else if (drawingMode) hint.textContent = 'الرسم شغّال: الصفحة مش هتتسكرول باللمس وأنت داخل أداة. ارجع لـ«تصفح» عشان تسكرول.';
     else hint.textContent = 'وضع التصفح: الصفحة بتتسكرول عادي باللمس. اختار أداة من الشريط عشان ترسم أو تحدد عنصر.';
   }
@@ -293,6 +321,51 @@ export async function mount(root) {
     const s = viewportScale(vp);
     const toVp = (p) => pdfToViewport(vp, p.x, p.y);
     const ang = rotDeg(vp);
+    if (it.type === 'stroke' && it.tool === 'neon') {
+      const g = document.createElementNS(NS, 'g');
+      const d = smoothPath(it.pts, toVp);
+      const core = lighten(hexToRgb(it.color), NEON_CORE_MIX);
+      const coreCss = `rgb(${Math.round(core.red * 255)}, ${Math.round(core.green * 255)}, ${Math.round(core.blue * 255)})`;
+      for (const [k, op] of NEON_PASSES) {
+        const c = k <= 0.6 ? coreCss : it.color;
+        const q = document.createElementNS(NS, 'path');
+        q.setAttribute('d', d);
+        q.setAttribute('fill', 'none');
+        q.setAttribute('stroke', c);
+        q.setAttribute('stroke-width', String(Math.max(0.4, it.width * k * s)));
+        q.setAttribute('stroke-opacity', String(op));
+        q.setAttribute('stroke-linecap', 'round');
+        q.setAttribute('stroke-linejoin', 'round');
+        g.append(q);
+      }
+      return g;
+    }
+    if (it.type === 'brush') {
+      const g = document.createElementNS(NS, 'g');
+      const disc = (e, op) => {
+        const c = document.createElementNS(NS, 'circle');
+        c.setAttribute('cx', String(e.x));
+        c.setAttribute('cy', String(e.y));
+        c.setAttribute('r', String(e.r));
+        c.setAttribute('fill', it.color);
+        c.setAttribute('fill-opacity', String(op));
+        g.append(c);
+      };
+      const halo = brushRibbon(it.pts, toVp, s * 1.45);
+      const ph = document.createElementNS(NS, 'path');
+      ph.setAttribute('d', halo.d);
+      ph.setAttribute('fill', it.color);
+      ph.setAttribute('fill-opacity', '0.18');
+      g.append(ph);
+      for (const e of halo.ends) disc(e, 0.18);
+      const body = brushRibbon(it.pts, toVp, s);
+      const pb = document.createElementNS(NS, 'path');
+      pb.setAttribute('d', body.d);
+      pb.setAttribute('fill', it.color);
+      g.append(pb);
+      for (const e of body.ends) disc(e, 1);
+      return g;
+    }
     if (it.type === 'stroke') {
       const p = document.createElementNS(NS, 'path');
       p.setAttribute('d', smoothPath(it.pts, toVp));
@@ -442,7 +515,7 @@ export async function mount(root) {
       return { x: it.x, y: it.y - it.size * 0.3, w, h: it.size * 1.2 };
     }
     if (it.type === 'pin') return { x: it.x - PIN_R, y: it.y - PIN_R, w: PIN_R * 2, h: PIN_R * 2 };
-    if (it.type === 'stroke') {
+    if (it.type === 'stroke' || it.type === 'brush') {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const q of it.pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
       return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
@@ -450,7 +523,7 @@ export async function mount(root) {
     return rectOf(it);
   }
   function moveBy(it, dx, dy) {
-    if (it.type === 'stroke') { for (const q of it.pts) { q.x += dx; q.y += dy; } return; }
+    if (it.type === 'stroke' || it.type === 'brush') { for (const q of it.pts) { q.x += dx; q.y += dy; } return; }
     if (it.type === 'pin' || it.type === 'text' || it.type === 'image') { it.x += dx; it.y += dy; return; }
     it.x0 += dx; it.x1 += dx; it.y0 += dy; it.y1 += dy;
   }
@@ -529,8 +602,14 @@ export async function mount(root) {
       addSignature(entry.num, p);
       return;
     }
-    const width = SHAPES.has(tool) ? WEIGHTS.shape[weight] : WEIGHTS[tool][weight];
-    if (tool === 'pen' || tool === 'hl') {
+    const width = SHAPES.has(tool) ? WEIGHTS.shape[weight] : (WEIGHTS[tool] || WEIGHTS.pen)[weight];
+    const press = (e.pressure && e.pressure > 0 && e.pointerType === 'pen') ? e.pressure : 0.5;
+    if (tool === 'brush') {
+      drawing = {
+        kind: 'brush', page: entry.num, pointerId: e.pointerId, lastT: performance.now(),
+        item: { type: 'brush', tool: 'brush', color, width, page: entry.num, pts: [{ x: p.x, y: p.y, w: width * (0.55 + 0.9 * press) }] },
+      };
+    } else if (tool === 'pen' || tool === 'hl' || tool === 'neon') {
       drawing = {
         kind: 'stroke', page: entry.num, pointerId: e.pointerId,
         item: { type: 'stroke', tool, color, width, page: entry.num, pts: [p] },
@@ -574,6 +653,21 @@ export async function mount(root) {
       paintAll();
       return;
     }
+    if (drawing.kind === 'brush') {
+      const it = drawing.item;
+      const last = it.pts[it.pts.length - 1];
+      const dist = Math.hypot(p.x - last.x, p.y - last.y);
+      if (dist < 0.5) return;
+      const now = performance.now();
+      const dt = Math.max(8, now - (drawing.lastT || now));
+      drawing.lastT = now;
+      const speed = dist / dt;                       // points per millisecond
+      const press = (e.pressure && e.pressure > 0 && e.pointerType === 'pen') ? e.pressure : 0.5;
+      const k = clamp(1.15 - speed * 1.5, 0.5, 1.05) * (0.55 + 0.9 * press);
+      it.pts.push({ x: p.x, y: p.y, w: Math.max(0.5, it.width * k) });
+      paintEntry(entry);
+      return;
+    }
     const it = drawing.item;
     if (drawing.kind === 'stroke') {
       const last = it.pts[it.pts.length - 1];
@@ -592,7 +686,7 @@ export async function mount(root) {
     drawing = null;
     if (d.kind === 'erase') { if (d.changed) commit(); paintAll(); return; }
     if (d.kind === 'move' || d.kind === 'resize') { if (d.moved) commit(); paintAll(); return; }
-    if (d.kind === 'stroke') {
+    if (d.kind === 'stroke' || d.kind === 'brush') {
       if (d.item.pts.length < 1) return;
       items.push(d.item);
       commit(); paintEntry(entry);
@@ -747,7 +841,7 @@ export async function mount(root) {
     applyBtn.textContent = 'جاري التثبيت…';
     try {
       outBytes = await flattenInk(tab, items, { onProgress: (n, t) => { status.textContent = `صفحة ${n} من ${t}…`; } });
-      const strokes = items.filter((i) => i.type === 'stroke').length;
+      const strokes = items.filter((i) => i.type === 'stroke' || i.type === 'brush').length;
       const shapes = items.filter((i) => SHAPES.has(i.type) || i.type === 'line').length;
       const pins = items.filter((i) => i.type === 'pin').length;
       const texts = items.filter((i) => i.type === 'text').length;

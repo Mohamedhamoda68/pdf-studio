@@ -21,7 +21,6 @@ const NAV = [
   { id: 'convert', icon: 'swap' },
   { id: 'compress', icon: 'compress' },
   { id: 'analysis', icon: 'chart' },
-  { id: 'chat', icon: 'spark' },
   { id: 'text', icon: 'type' },
   { id: 'tables', icon: 'table' },
   { id: 'images', icon: 'image' },
@@ -45,7 +44,6 @@ const ICONS = {
   swap: '<path d="M4 8h13l-3-3M20 16H7l3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
   compress: '<path d="M12 3v6M9 6l3 3 3-3M12 21v-6M9 18l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   chart: '<path d="M4 20V6M4 20h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M8 20v-6M12 20V9M16 20v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
-  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
   type: '<path d="M5 6h14M12 6v13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
   table: '<rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 10h17M3.5 15h17M10 4.5v15M15 4.5v15" stroke="currentColor" stroke-width="1.4"/>',
   image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
@@ -120,8 +118,9 @@ async function renderRoute() {
   root.scrollTop = 0;
   const loader = VIEW_LOADERS[route];
   if (!loader) {
-    const { mountPlaceholder } = await import('./views/placeholder.js');
-    currentCleanup = mountPlaceholder(root, route);
+    // no dead links: an unknown route lands on a plain "not found" card with a way home
+    const { mountMissing } = await import('./views/missing.js');
+    currentCleanup = mountMissing(root, route);
     return;
   }
   const mod = await loader();

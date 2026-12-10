@@ -9,14 +9,30 @@
 
 export const PALETTE = ['#111827', '#dc2626', '#1d4ed8', '#059669', '#fde047', '#7c3aed'];
 
+/** Transparent highlighter family: laid over the text at 35% with multiply. */
+export const HL_PALETTE = ['#fde047', '#86efac', '#f9a8d4', '#67e8f9', '#fdba74'];
+
+/** Neon pen family: each colour is drawn as a halo plus a bright core. */
+export const NEON_PALETTE = ['#22d3ee', '#a855f7', '#f472b6', '#4ade80', '#facc15'];
+
 /** Stroke widths in PDF points, per tool and weight. */
+/** Glow build-up for the neon pen: [width factor, opacity], brightest core last. */
+export const NEON_PASSES = [[5, 0.08], [2.6, 0.16], [1.35, 0.35], [0.55, 0.95]];
+export const NEON_CORE_MIX = 0.82;
+
 export const WEIGHTS = {
   pen: [1.6, 2.6, 4.4],
+  brush: [9, 14, 20],
   hl: [10, 15, 22],
+  neon: [2.4, 3.6, 5.2],
   shape: [1.2, 2, 3.2],
 };
 
 export const PIN_R = 9;
+
+export function lighten(c, k = 0.6) {
+  return { type: 'RGB', red: c.red + (1 - c.red) * k, green: c.green + (1 - c.green) * k, blue: c.blue + (1 - c.blue) * k };
+}
 
 export function hexToRgb(hex) {
   const n = parseInt(String(hex).replace('#', ''), 16);
@@ -68,6 +84,67 @@ export function smoothPath(points, map = (p) => p) {
   return d;
 }
 
+/**
+ * Variable-width brush: a filled ribbon around the sampled points. Each point
+ * carries its own width (`w`, in PDF points), so a fast stroke tapers and a
+ * slow one swells. The outline is smoothed the same way as the pen path, and
+ * the two ends come back as discs so the tip reads round, not cut off.
+ */
+export function brushRibbon(pts, map = (p) => p, scale = 1) {
+  if (!pts || !pts.length) return { d: '', ends: [] };
+  const raw = pts.map(map);
+  const rawW = pts.map((p) => Math.max(0.6, (p.w || p.width || 2) * scale));
+  if (raw.length === 1) {
+    const r = rawW[0] / 2;
+    return {
+      d: `M ${r2(raw[0].x - r)} ${r2(raw[0].y)} a ${r2(r)} ${r2(r)} 0 1 0 ${r2(r * 2)} 0 a ${r2(r)} ${r2(r)} 0 1 0 ${r2(-r * 2)} 0 Z`,
+      ends: [],
+    };
+  }
+  // resample so the outline follows the hand instead of the event rate
+  const maxStep = Math.max(1.2, 2 * scale);
+  const P = [raw[0]], W = [rawW[0]];
+  for (let i = 1; i < raw.length; i++) {
+    const a = raw[i - 1], b = raw[i];
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    const n = Math.max(1, Math.ceil(d / maxStep));
+    for (let k = 1; k <= n; k++) {
+      P.push({ x: a.x + (b.x - a.x) * (k / n), y: a.y + (b.y - a.y) * (k / n) });
+      W.push(rawW[i - 1] + (rawW[i] - rawW[i - 1]) * (k / n));
+    }
+  }
+  // soften the width curve so the outline swells and tapers instead of flaring
+  for (let pass = 0; pass < 6; pass++) {
+    const W2 = W.slice();
+    for (let i = 1; i < W.length - 1; i++) W2[i] = (W[i - 1] + W[i] * 2 + W[i + 1]) / 4;
+    for (let i = 0; i < W.length; i++) W[i] = W2[i];
+  }
+  const left = [], right = [];
+  for (let i = 0; i < P.length; i++) {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)];
+    let dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len; dy /= len;
+    const hw = Math.max(0.4, W[i] / 2);
+    left.push({ x: P[i].x - dy * hw, y: P[i].y + dx * hw });
+    right.push({ x: P[i].x + dy * hw, y: P[i].y - dx * hw });
+  }
+  const side = (arr) => {
+    let d = `M ${r2(arr[0].x)} ${r2(arr[0].y)}`;
+    for (let i = 1; i < arr.length - 1; i++) {
+      const mx = (arr[i].x + arr[i + 1].x) / 2, my = (arr[i].y + arr[i + 1].y) / 2;
+      d += ` Q ${r2(arr[i].x)} ${r2(arr[i].y)} ${r2(mx)} ${r2(my)}`;
+    }
+    const last = arr[arr.length - 1];
+    return d + ` L ${r2(last.x)} ${r2(last.y)}`;
+  };
+  let d = side(left);
+  for (let i = right.length - 1; i >= 0; i--) d += ` L ${r2(right[i].x)} ${r2(right[i].y)}`;
+  d += ' Z';
+  const n = P.length - 1;
+  return { d, ends: [{ x: P[0].x, y: P[0].y, r: W[0] / 2 }, { x: P[n].x, y: P[n].y, r: W[n] / 2 }] };
+}
+
 /** Arrow: shaft plus two head strokes, as separate sub-paths. */
 export function arrowPath(it, map = (p) => p) {
   const a = map({ x: it.x0, y: it.y0 });
@@ -97,8 +174,8 @@ function segDist(px, py, x1, y1, x2, y2) {
 
 /** Is (x,y) on this item? Coordinates are PDF points. */
 export function hitItem(it, x, y, pad = 4) {
-  if (it.type === 'stroke') {
-    const tol = Math.max(4, it.width / 2 + pad);
+  if (it.type === 'stroke' || it.type === 'brush') {
+    const tol = Math.max(6, (it.width || 2) / 2 + pad);
     if (it.pts.length === 1) return Math.hypot(x - it.pts[0].x, y - it.pts[0].y) <= tol;
     for (let i = 1; i < it.pts.length; i++) {
       if (segDist(x, y, it.pts[i - 1].x, it.pts[i - 1].y, it.pts[i].x, it.pts[i].y) <= tol) return true;
@@ -164,7 +241,18 @@ export async function flattenInk(tab, items, { onProgress } = {}) {
     for (const it of items) {
       if (it.page !== i + 1) continue;
       const col = hexToRgb(it.color);
-      if (it.type === 'stroke') {
+      if (it.type === 'stroke' && it.tool === 'neon') {
+        // glow: two wide low-opacity passes under a bright core, so it reads
+        // as light in any viewer without needing a blur filter
+        const d = smoothPath(it.pts, flip);
+        const core = lighten(col, NEON_CORE_MIX);
+        for (const [k, op] of NEON_PASSES) {
+          page.drawSvgPath(d, {
+            x: 0, y: H, borderColor: k <= 0.6 ? core : col, borderWidth: it.width * k,
+            borderOpacity: op, borderLineCap: LineCapStyle.Round,
+          });
+        }
+      } else if (it.type === 'stroke') {
         page.drawSvgPath(smoothPath(it.pts, flip), {
           x: 0, y: H,
           borderColor: col,
@@ -173,6 +261,13 @@ export async function flattenInk(tab, items, { onProgress } = {}) {
           borderLineCap: LineCapStyle.Round,
           blendMode: it.tool === 'hl' ? BlendMode.Multiply : undefined,
         });
+      } else if (it.type === 'brush') {
+        const halo = brushRibbon(it.pts, flip, 1.45);
+        page.drawSvgPath(halo.d, { x: 0, y: H, color: col, opacity: 0.18, borderWidth: 0 });
+        for (const e of halo.ends) page.drawEllipse({ x: e.x, y: e.y, xScale: e.r, yScale: e.r, color: col, opacity: 0.18 });
+        const body = brushRibbon(it.pts, flip, 1);
+        page.drawSvgPath(body.d, { x: 0, y: H, color: col, borderWidth: 0 });
+        for (const e of body.ends) page.drawEllipse({ x: e.x, y: e.y, xScale: e.r, yScale: e.r, color: col });
       } else if (it.type === 'rect' || it.type === 'drect') {
         const rc = rectOf(it);
         page.drawRectangle({
